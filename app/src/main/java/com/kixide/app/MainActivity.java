@@ -252,7 +252,7 @@ public class MainActivity extends Activity {
                 "bin/aapt2\n" +
                 "bin/zipalign\n" +
                 "kix-toolchain.json");
-        addText("ECJ and D8 must be packaged as DEX-enabled JARs containing classes.dex. AAPT2, zipalign and apksigner must be built for Android ARMv7 (or be Android shell scripts that launch compatible child tools). Desktop Linux x86/x64 SDK binaries cannot run here.", MUTED, 11, false);
+        addText("ECJ and D8 must be packaged as DEX-enabled JARs containing classes.dex. AAPT2 and zipalign must be built for Android ARMv7 (or be Android shell scripts that launch compatible child tools). Desktop Linux x86/x64 SDK binaries cannot run here.", MUTED, 11, false);
         addText("Full package specification: docs/TOOLCHAIN_FORMAT.md", BLUE, 11, false);
     }
 
