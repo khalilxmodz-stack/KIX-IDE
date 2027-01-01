@@ -317,8 +317,16 @@ public class MainActivity extends Activity {
         buildLog.setTypeface(editorFont());
         buildLog.setPadding(dp(12), dp(12), dp(12), dp(12));
         buildLog.setBackgroundColor(PANEL);
-        buildLog.setText("Ready. Import a complete offline toolchain and a signing keystore.\n");
+        buildLog.setText(lastBuildLogText.length() == 0
+                ? "Ready. Import a complete offline toolchain and a signing keystore.\n"
+                : lastBuildLogText);
         page.addView(buildLog, new LinearLayout.LayoutParams(-1, dp(220)));
+        if (lastBuiltApk != null && lastBuiltApk.isFile()) {
+            addText("Last signed APK: " + lastBuiltApk.getName(), ACCENT, 11, true);
+            Button export = makeButton("Export APK to Downloads / Storage", true);
+            export.setOnClickListener(v -> chooseApkExport());
+            page.addView(export);
+        }
         addText("For release distribution, use your own private keystore and keep a secure backup. Never share signing passwords.", MUTED, 11, false);
     }
 
