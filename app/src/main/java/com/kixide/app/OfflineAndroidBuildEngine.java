@@ -469,8 +469,8 @@ final class OfflineAndroidBuildEngine {
             Throwable cause = ex.getCause();
             throw new IOException("apksig failed: " + (cause == null ? ex.getMessage() : cause.toString()), cause);
         } finally {
-            Arrays.fill(storePassword, '\\0');
-            Arrays.fill(keyPassword, '\\0');
+            Arrays.fill(storePassword, '\0');
+            Arrays.fill(keyPassword, '\0');
         }
     }
 
