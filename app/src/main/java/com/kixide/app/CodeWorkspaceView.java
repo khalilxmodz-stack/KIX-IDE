@@ -62,6 +62,10 @@ final class CodeWorkspaceView extends FrameLayout {
     private TextView fileTitle;
     private TextView status;
     private boolean bindingText;
+    private boolean applyingEdit;
+    private int changeStart;
+    private int changeBefore;
+    private int changeCount;
     private boolean drawerOpen;
     private float edgeStartX;
     private float edgeStartY;
@@ -281,9 +285,14 @@ final class CodeWorkspaceView extends FrameLayout {
 
         code.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                changeStart = start;
+                changeBefore = before;
+                changeCount = count;
+            }
             @Override public void afterTextChanged(Editable editable) {
-                if (bindingText || activeFile == null) return;
+                if (bindingText || applyingEdit || activeFile == null) return;
+                applyEditorTyping(editable);
                 String path = key(activeFile);
                 buffers.put(path, editable.toString());
                 dirtyFiles.add(path);
@@ -313,6 +322,63 @@ final class CodeWorkspaceView extends FrameLayout {
         addView(drawerPanel, drawerParams);
         populateDrawer();
         updateTabs();
+    }
+
+    private void applyEditorTyping(Editable editable) {
+        if (changeBefore != 0 || changeCount != 1 || changeStart < 0
+                || changeStart >= editable.length()) return;
+        char typed = editable.charAt(changeStart);
+        if (typed == '\\n') {
+            int cursor = code.getSelectionStart();
+            if (cursor < 1 || cursor > editable.length()) return;
+            int lineStart = editable.toString().lastIndexOf('\\n', Math.max(0, cursor - 2)) + 1;
+            String previousLine = editable.subSequence(lineStart, Math.max(lineStart, cursor - 1)).toString();
+            StringBuilder indent = new StringBuilder();
+            for (int i = 0; i < previousLine.length(); i++) {
+                char c = previousLine.charAt(i);
+                if (c == ' ' || c == '\\t') indent.append(c);
+                else break;
+            }
+            String trimmed = previousLine.trim();
+            boolean opensBlock = trimmed.endsWith("{") || trimmed.endsWith("[")
+                    || trimmed.endsWith("(") || trimmed.endsWith(":");
+            String baseIndent = indent.toString();
+            String nextIndent = baseIndent + (opensBlock ? "    " : "");
+            boolean betweenBraces = opensBlock && cursor < editable.length()
+                    && (editable.charAt(cursor) == '}' || editable.charAt(cursor) == ']'
+                    || editable.charAt(cursor) == ')');
+            applyingEdit = true;
+            if (betweenBraces) {
+                editable.insert(cursor, nextIndent + "\\n" + baseIndent);
+                code.setSelection(cursor + nextIndent.length());
+            } else if (nextIndent.length() > 0) {
+                editable.insert(cursor, nextIndent);
+                code.setSelection(cursor + nextIndent.length());
+            }
+            applyingEdit = false;
+            return;
+        }
+
+        char closing = closingFor(typed);
+        if (closing != 0 && changeStart + 1 <= editable.length()
+                && (changeStart + 1 == editable.length() || editable.charAt(changeStart + 1) != closing)) {
+            applyingEdit = true;
+            editable.insert(changeStart + 1, String.valueOf(closing));
+            code.setSelection(changeStart + 1);
+            applyingEdit = false;
+        }
+    }
+
+    private static char closingFor(char typed) {
+        switch (typed) {
+            case '(': return ')';
+            case '[': return ']';
+            case '{': return '}';
+            case '"': return '"';
+            case '\\'': return '\\'';
+            case 96: return 96;
+            default: return 0;
+        }
     }
 
     private void bindEditorText(String value) {
