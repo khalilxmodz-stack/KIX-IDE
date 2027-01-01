@@ -45,6 +45,8 @@ public class MainActivity extends Activity {
     private LinearLayout page;
     private LinearLayout panel;
     private TextView buildLog;
+    private CodeWorkspaceView editorWorkspace;
+    private String editorThemeId;
     private File lastBuiltApk;
     private File pendingExportApk;
     private String lastBuildLogText = "";
@@ -118,19 +120,25 @@ public class MainActivity extends Activity {
         LinearLayout nav = new LinearLayout(this);
         nav.setPadding(dp(5), dp(7), dp(5), dp(7));
         nav.setBackgroundColor(PANEL);
-        addNavButton(nav, "Explorer", 0);
-        addNavButton(nav, "Tools", 1);
-        addNavButton(nav, "Build", 2);
-        addNavButton(nav, "Style", 3);
+        addNavButton(nav, "Code", 0);
+        addNavButton(nav, "Files", 1);
+        addNavButton(nav, "Tools", 2);
+        addNavButton(nav, "Build", 3);
+        addNavButton(nav, "Style", 4);
         root.addView(nav);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(15), dp(16), dp(15), dp(28));
-        scroll.addView(page);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (selectedPage == 0) {
+            page.setPadding(0, 0, 0, 0);
+            root.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
+        } else {
+            page.setPadding(dp(15), dp(16), dp(15), dp(28));
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFillViewport(true);
+            scroll.addView(page);
+            root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        }
         setContentView(root);
         showPage(selectedPage);
     }
@@ -151,9 +159,10 @@ public class MainActivity extends Activity {
     private void showPage(int index) {
         page.removeAllViews();
         panel = null;
-        if (index == 0) renderExplorer();
-        else if (index == 1) renderCompilers();
-        else if (index == 2) renderBuild();
+        if (index == 0) renderCodeEditor();
+        else if (index == 1) renderExplorer();
+        else if (index == 2) renderCompilers();
+        else if (index == 3) renderBuild();
         else renderAppearance();
     }
 
@@ -432,7 +441,7 @@ public class MainActivity extends Activity {
         final ToolchainManager.ToolchainInfo info = toolchains.getActiveToolchain();
         if (info == null || !info.ready) {
             toast(info == null ? "Import the offline Android toolchain first." : info.status);
-            selectedPage = 1;
+            selectedPage = 2;
             render();
             return;
         }
@@ -490,7 +499,7 @@ public class MainActivity extends Activity {
                     if (storePassword != null) storePassword.setText("");
                     if (keyPassword != null) keyPassword.setText("");
                     toast("APK built and signed successfully.");
-                    if (selectedPage == 2) render();
+                    if (selectedPage == 3) render();
                 });
             } catch (Exception ex) {
                 runOnUiThread(() -> {
@@ -600,7 +609,7 @@ public class MainActivity extends Activity {
             worker.execute(() -> {
                 try {
                     projects.importProjectTree(uri);
-                    runOnUiThread(() -> { selectedPage = 0; render(); toast("Project imported."); });
+                    runOnUiThread(() -> { editorWorkspace = null; editorThemeId = null; selectedPage = 1; render(); toast("Project imported."); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("Project import failed: " + ex.getMessage()));
                 }
@@ -610,7 +619,7 @@ public class MainActivity extends Activity {
             worker.execute(() -> {
                 try {
                     ToolchainManager.ToolchainInfo result = toolchains.importFolder(uri);
-                    runOnUiThread(() -> { selectedPage = 1; render(); toast(result.status); });
+                    runOnUiThread(() -> { selectedPage = 2; render(); toast(result.status); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("Toolchain import failed: " + ex.getMessage()));
                 }
@@ -629,7 +638,7 @@ public class MainActivity extends Activity {
             worker.execute(() -> {
                 try {
                     File file = signing.importKeystore(uri);
-                    runOnUiThread(() -> { selectedPage = 2; render(); toast("Signing keystore imported: " + file.getName()); });
+                    runOnUiThread(() -> { selectedPage = 3; render(); toast("Signing keystore imported: " + file.getName()); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("Keystore import failed: " + ex.getMessage()));
                 }
@@ -659,7 +668,7 @@ public class MainActivity extends Activity {
                     Typeface.createFromFile(target);
                     appearance.setFont("Custom");
                     appearance.setEditorFont("Custom");
-                    runOnUiThread(() -> { selectedPage = 3; render(); toast("Custom font imported for the workbench and editor."); });
+                    runOnUiThread(() -> { selectedPage = 4; render(); toast("Custom font imported for the workbench and editor."); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("Font import failed: " + ex.getMessage()));
                 }
@@ -667,28 +676,51 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void renderCodeEditor() {
+        String currentTheme = appearance.getTheme().id;
+        if (editorWorkspace == null) {
+            editorWorkspace = new CodeWorkspaceView(this, projects, appearance, appearance.getTheme(),
+                    new CodeWorkspaceView.Listener() {
+                        @Override public void onBuildRequested() {
+                            selectedPage = 3;
+                            render();
+                        }
+                        @Override public void onExplorerRequested() {
+                            selectedPage = 1;
+                            render();
+                        }
+                    });
+            editorThemeId = currentTheme;
+        } else if (!currentTheme.equals(editorThemeId)) {
+            editorWorkspace.applyTheme(appearance.getTheme());
+            editorThemeId = currentTheme;
+        }
+        page.setPadding(0, 0, 0, 0);
+        page.addView(editorWorkspace, new LinearLayout.LayoutParams(-1, -1));
+    }
+
     private void editFile(File file) {
         try {
-            EditText editor = new EditText(this);
-            editor.setText(projects.readText(file));
-            editor.setTextColor(TEXT);
-            editor.setTextSize(appearance.getFontSize());
-            editor.setTypeface(editorFont());
-            editor.setGravity(Gravity.TOP | Gravity.START);
-            editor.setMinLines(12);
-            editor.setPadding(dp(12), dp(10), dp(12), dp(10));
-            editor.setBackgroundColor(PANEL);
-            new AlertDialog.Builder(this)
-                    .setTitle(file.getName())
-                    .setView(editor)
-                    .setNegativeButton("Close", null)
-                    .setPositiveButton("Save", (dialog, which) -> {
-                        try {
-                            projects.writeText(file, editor.getText().toString());
-                            toast("Saved " + file.getName());
-                        } catch (IOException ex) { toast("Save failed: " + ex.getMessage()); }
-                    }).show();
-        } catch (IOException ex) { toast(ex.getMessage()); }
+            if (editorWorkspace == null) {
+                editorWorkspace = new CodeWorkspaceView(this, projects, appearance, appearance.getTheme(),
+                        new CodeWorkspaceView.Listener() {
+                            @Override public void onBuildRequested() {
+                                selectedPage = 3;
+                                render();
+                            }
+                            @Override public void onExplorerRequested() {
+                                selectedPage = 1;
+                                render();
+                            }
+                        });
+                editorThemeId = appearance.getTheme().id;
+            }
+            editorWorkspace.openFile(file, true);
+            selectedPage = 0;
+            render();
+        } catch (Exception ex) {
+            toast("Cannot open file: " + ex.getMessage());
+        }
     }
 
     private void addTitle(String title, String subtitle) {
