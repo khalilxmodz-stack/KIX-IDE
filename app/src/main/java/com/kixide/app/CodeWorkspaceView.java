@@ -884,7 +884,7 @@ final class CodeWorkspaceView extends FrameLayout {
         }
         if (completionPopup == null) {
             completionPopup = new ListPopupWindow(getContext());
-            completionPopup.setAnchorView(code);
+            completionPopup.setAnchorView(tabsScroll);
             completionPopup.setWidth(dp(250));
             completionPopup.setHeight(dp(190));
             completionPopup.setModal(false);
