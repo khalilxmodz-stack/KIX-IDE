@@ -1,0 +1,785 @@
+package com.kixide.app;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.graphics.Typeface;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * A compact VS-style offline source workspace with tabs, syntax colors and a slide-out explorer.
+ * This is intentionally implemented with Android framework widgets so it works on ARMv7 phones
+ * without downloading a UI framework or requiring a network connection.
+ */
+final class CodeWorkspaceView extends FrameLayout {
+    interface Listener {
+        void onBuildRequested();
+        void onExplorerRequested();
+    }
+
+    private final ProjectManager projects;
+    private final AppearanceManager appearance;
+    private final Listener listener;
+    private AppearanceManager.Theme theme;
+
+    private final List<File> openFiles = new ArrayList<>();
+    private final Map<String, String> buffers = new HashMap<>();
+    private final Set<String> dirtyFiles = new HashSet<>();
+    private final Set<String> expandedFolders = new HashSet<>();
+
+    private File activeFile;
+    private File selectedDirectory;
+    private LinearLayout base;
+    private LinearLayout tabsRow;
+    private LinearLayout drawerRows;
+    private LinearLayout drawerPanel;
+    private View drawerScrim;
+    private HorizontalScrollView tabsScroll;
+    private EditText code;
+    private TextView lineNumbers;
+    private TextView fileTitle;
+    private TextView status;
+    private boolean bindingText;
+    private boolean drawerOpen;
+    private float edgeStartX;
+    private float edgeStartY;
+    private boolean edgeTracking;
+    private boolean edgeConsumed;
+    private final android.os.Handler handler = new android.os.Handler();
+    private final Runnable highlightTask = new Runnable() {
+        @Override public void run() {
+            if (code != null && activeFile != null) {
+                SyntaxHighlighter.apply(code.getText(), activeFile.getName(), theme);
+                updateTabs();
+            }
+        }
+    };
+
+    CodeWorkspaceView(Context context, ProjectManager projects, AppearanceManager appearance,
+                      AppearanceManager.Theme theme, Listener listener) {
+        super(context);
+        this.projects = projects;
+        this.appearance = appearance;
+        this.theme = theme;
+        this.listener = listener;
+        this.selectedDirectory = projects.getActiveProject();
+        expandedFolders.add(key(projects.getActiveProject()));
+        setBackgroundColor(theme.background);
+        setFocusable(true);
+        buildUi();
+        File initial = findInitialFile();
+        if (initial != null) openFile(initial, false);
+        else updateEditorHeader();
+    }
+
+    void applyTheme(AppearanceManager.Theme nextTheme) {
+        cacheActiveBuffer();
+        this.theme = nextTheme;
+        buildUi();
+        if (activeFile != null && activeFile.isFile()) {
+            bindEditorText(buffers.containsKey(key(activeFile)) ? buffers.get(key(activeFile)) : "");
+        } else {
+            updateLineNumbers();
+            updateEditorHeader();
+        }
+        updateTabs();
+        if (drawerOpen) openDrawer();
+    }
+
+    void openFile(File file, boolean showKeyboard) {
+        if (file == null || !file.isFile()) {
+            toast("The selected item is not a file.");
+            return;
+        }
+        if (!isTextFile(file)) {
+            toast("This file type is not supported by the text editor.");
+            return;
+        }
+        cacheActiveBuffer();
+        if (!containsFile(file)) openFiles.add(file);
+        activeFile = file;
+        String path = key(file);
+        try {
+            if (!buffers.containsKey(path)) buffers.put(path, projects.readText(file));
+            bindEditorText(buffers.get(path));
+            updateTabs();
+            updateEditorHeader();
+            updateLineNumbers();
+            if (drawerOpen) closeDrawer();
+            if (showKeyboard && code != null) {
+                code.requestFocus();
+                code.postDelayed(() -> {
+                    InputMethodManager imm = (InputMethodManager) getContext()
+                            .getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.showSoftInput(code, InputMethodManager.SHOW_IMPLICIT);
+                }, 120);
+            }
+        } catch (IOException ex) {
+            toast(ex.getMessage());
+        }
+    }
+
+    boolean hasUnsavedFiles() {
+        cacheActiveBuffer();
+        return !dirtyFiles.isEmpty();
+    }
+
+    void saveActiveFile() {
+        if (activeFile == null || code == null) {
+            toast("Open a source file first.");
+            return;
+        }
+        try {
+            String text = code.getText().toString();
+            projects.writeText(activeFile, text);
+            buffers.put(key(activeFile), text);
+            dirtyFiles.remove(key(activeFile));
+            updateTabs();
+            updateEditorHeader();
+            setStatus("Saved  •  " + activeFile.getName());
+            toast("Saved " + activeFile.getName());
+        } catch (IOException ex) {
+            toast("Save failed: " + ex.getMessage());
+        }
+    }
+
+    private void buildUi() {
+        removeAllViews();
+        base = new LinearLayout(getContext());
+        base.setOrientation(LinearLayout.VERTICAL);
+        base.setBackgroundColor(theme.background);
+        addView(base, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout toolbar = new LinearLayout(getContext());
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(7), dp(5), dp(7), dp(5));
+        toolbar.setBackgroundColor(theme.panel);
+        base.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(49)));
+
+        TextView menu = toolButton("☰");
+        menu.setContentDescription("Open project explorer");
+        menu.setOnClickListener(v -> openDrawer());
+        toolbar.addView(menu, new LinearLayout.LayoutParams(dp(38), -1));
+
+        fileTitle = new TextView(getContext());
+        fileTitle.setSingleLine(true);
+        fileTitle.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        fileTitle.setTextColor(theme.text);
+        fileTitle.setTextSize(12);
+        fileTitle.setTypeface(appearance.getUiTypeface(), Typeface.BOLD);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -1, 1);
+        titleParams.leftMargin = dp(5);
+        titleParams.rightMargin = dp(4);
+        toolbar.addView(fileTitle, titleParams);
+
+        TextView save = toolButton("Save");
+        save.setTextColor(theme.accent);
+        save.setOnClickListener(v -> saveActiveFile());
+        toolbar.addView(save, new LinearLayout.LayoutParams(dp(48), -1));
+
+        TextView find = toolButton("Find");
+        find.setOnClickListener(v -> showFindDialog());
+        toolbar.addView(find, new LinearLayout.LayoutParams(dp(43), -1));
+
+        TextView build = toolButton("▶");
+        build.setTextColor(theme.accent);
+        build.setContentDescription("Build APK");
+        build.setOnClickListener(v -> {
+            cacheActiveBuffer();
+            if (listener != null) listener.onBuildRequested();
+        });
+        toolbar.addView(build, new LinearLayout.LayoutParams(dp(39), -1));
+
+        tabsScroll = new HorizontalScrollView(getContext());
+        tabsScroll.setHorizontalScrollBarEnabled(false);
+        tabsScroll.setFillViewport(false);
+        tabsScroll.setBackgroundColor(theme.panelAlt);
+        tabsRow = new LinearLayout(getContext());
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabsRow.setGravity(Gravity.CENTER_VERTICAL);
+        tabsScroll.addView(tabsRow, new HorizontalScrollView.LayoutParams(-2, -1));
+        base.addView(tabsScroll, new LinearLayout.LayoutParams(-1, dp(42)));
+
+        ScrollView vertical = new ScrollView(getContext());
+        vertical.setFillViewport(false);
+        vertical.setBackgroundColor(theme.background);
+        HorizontalScrollView horizontal = new HorizontalScrollView(getContext());
+        horizontal.setHorizontalScrollBarEnabled(true);
+        horizontal.setFillViewport(false);
+        LinearLayout editorLine = new LinearLayout(getContext());
+        editorLine.setOrientation(LinearLayout.HORIZONTAL);
+        editorLine.setGravity(Gravity.TOP);
+        editorLine.setBackgroundColor(theme.background);
+
+        lineNumbers = new TextView(getContext());
+        lineNumbers.setText("1");
+        lineNumbers.setTextColor(theme.muted);
+        lineNumbers.setTextSize(appearance.getFontSize());
+        lineNumbers.setTypeface(Typeface.MONOSPACE);
+        lineNumbers.setGravity(Gravity.TOP | Gravity.RIGHT);
+        lineNumbers.setIncludeFontPadding(false);
+        lineNumbers.setPadding(dp(9), dp(12), dp(9), dp(12));
+        lineNumbers.setBackgroundColor(theme.panel);
+        lineNumbers.setLineSpacing(dp(3), 1f);
+        editorLine.addView(lineNumbers, new LinearLayout.LayoutParams(dp(45), -1));
+
+        code = new EditText(getContext());
+        code.setTextColor(theme.text);
+        code.setHintTextColor(theme.muted);
+        code.setHighlightColor((theme.accent & 0x00ffffff) | 0x55000000);
+        code.setTextSize(appearance.getFontSize());
+        code.setTypeface(appearance.getEditorTypeface());
+        code.setGravity(Gravity.TOP | Gravity.LEFT);
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        code.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        code.setSingleLine(false);
+        code.setHorizontallyScrolling(true);
+        code.setMinLines(26);
+        code.setMinWidth(dp(690));
+        code.setIncludeFontPadding(false);
+        code.setLineSpacing(dp(3), 1f);
+        code.setPadding(dp(10), dp(12), dp(18), dp(24));
+        code.setBackgroundColor(theme.background);
+        code.setText("");
+        editorLine.addView(code, new LinearLayout.LayoutParams(-2, -2));
+
+        horizontal.addView(editorLine, new HorizontalScrollView.LayoutParams(-2, -2));
+        vertical.addView(horizontal, new ScrollView.LayoutParams(-1, -2));
+        base.addView(vertical, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        status = new TextView(getContext());
+        status.setTextColor(theme.text);
+        status.setTextSize(10);
+        status.setTypeface(appearance.getUiTypeface());
+        status.setPadding(dp(10), 0, dp(10), 0);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setBackgroundColor(theme.panelAlt);
+        base.addView(status, new LinearLayout.LayoutParams(-1, dp(27)));
+
+        code.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable editable) {
+                if (bindingText || activeFile == null) return;
+                String path = key(activeFile);
+                buffers.put(path, editable.toString());
+                dirtyFiles.add(path);
+                updateEditorHeader();
+                updateLineNumbers();
+                updateCaretStatus();
+                handler.removeCallbacks(highlightTask);
+                handler.postDelayed(highlightTask, 180);
+            }
+        });
+        updateEditorHeader();
+        updateLineNumbers();
+
+        drawerScrim = new View(getContext());
+        drawerScrim.setBackgroundColor(0x99000000);
+        drawerScrim.setVisibility(GONE);
+        drawerScrim.setOnClickListener(v -> closeDrawer());
+        addView(drawerScrim, new FrameLayout.LayoutParams(-1, -1));
+
+        drawerPanel = new LinearLayout(getContext());
+        drawerPanel.setOrientation(LinearLayout.VERTICAL);
+        drawerPanel.setBackgroundColor(theme.panel);
+        drawerPanel.setElevation(dp(16));
+        drawerPanel.setVisibility(GONE);
+        FrameLayout.LayoutParams drawerParams =
+                new FrameLayout.LayoutParams(dp(286), -1, Gravity.LEFT | Gravity.TOP);
+        addView(drawerPanel, drawerParams);
+        populateDrawer();
+        updateTabs();
+    }
+
+    private void bindEditorText(String value) {
+        if (code == null) return;
+        bindingText = true;
+        code.setText(value == null ? "" : value);
+        code.setSelection(code.length());
+        bindingText = false;
+        SyntaxHighlighter.apply(code.getText(), activeFile == null ? "" : activeFile.getName(), theme);
+        updateLineNumbers();
+        updateEditorHeader();
+        updateCaretStatus();
+    }
+
+    private void cacheActiveBuffer() {
+        if (activeFile != null && code != null && !bindingText) {
+            buffers.put(key(activeFile), code.getText().toString());
+        }
+    }
+
+    private void updateEditorHeader() {
+        if (fileTitle == null) return;
+        if (activeFile == null) {
+            fileTitle.setText("KIX  /  No file open");
+            return;
+        }
+        String marker = dirtyFiles.contains(key(activeFile)) ? "  ●" : "";
+        fileTitle.setText(activeFile.getName() + marker);
+    }
+
+    private void updateLineNumbers() {
+        if (lineNumbers == null) return;
+        int lines = code == null ? 1 : Math.max(1, code.getLineCount());
+        StringBuilder numbers = new StringBuilder();
+        for (int i = 1; i <= lines; i++) {
+            if (i > 1) numbers.append('\n');
+            numbers.append(i);
+        }
+        lineNumbers.setText(numbers.toString());
+        lineNumbers.setTextSize(appearance.getFontSize());
+    }
+
+    private void updateCaretStatus() {
+        if (code == null || status == null) return;
+        int selection = Math.max(0, code.getSelectionStart());
+        int line = 1;
+        int column = 1;
+        Editable text = code.getText();
+        for (int i = 0; i < selection && i < text.length(); i++) {
+            if (text.charAt(i) == '\n') {
+                line++;
+                column = 1;
+            } else {
+                column++;
+            }
+        }
+        String language = activeFile == null ? "TEXT" : extension(activeFile.getName()).toUpperCase();
+        status.setText("Ln " + line + ", Col " + column + "     " + language + "     UTF-8"
+                + (activeFile != null && dirtyFiles.contains(key(activeFile)) ? "     Modified" : ""));
+    }
+
+    private void setStatus(String text) {
+        if (status != null) status.setText(text);
+    }
+
+    private void updateTabs() {
+        if (tabsRow == null) return;
+        tabsRow.removeAllViews();
+        if (openFiles.isEmpty()) {
+            TextView empty = new TextView(getContext());
+            empty.setText("  No open editors  •  use ☰ to browse files");
+            empty.setTextColor(theme.muted);
+            empty.setTextSize(11);
+            empty.setGravity(Gravity.CENTER_VERTICAL);
+            tabsRow.addView(empty, new LinearLayout.LayoutParams(-2, -1));
+            return;
+        }
+        for (File file : new ArrayList<>(openFiles)) {
+            final File tabFile = file;
+            boolean active = file.equals(activeFile);
+            LinearLayout tab = new LinearLayout(getContext());
+            tab.setGravity(Gravity.CENTER_VERTICAL);
+            tab.setPadding(dp(10), 0, dp(7), 0);
+            tab.setBackgroundColor(active ? theme.background : theme.panelAlt);
+
+            TextView name = new TextView(getContext());
+            name.setText(file.getName() + (dirtyFiles.contains(key(file)) ? "  ●" : ""));
+            name.setTextColor(active ? theme.text : theme.muted);
+            name.setTextSize(11);
+            name.setTypeface(appearance.getEditorTypeface(), active ? Typeface.BOLD : Typeface.NORMAL);
+            name.setSingleLine(true);
+            name.setMaxWidth(dp(150));
+            name.setGravity(Gravity.CENTER_VERTICAL);
+            tab.addView(name, new LinearLayout.LayoutParams(-2, -1));
+            name.setOnClickListener(v -> switchTo(tabFile));
+
+            TextView close = new TextView(getContext());
+            close.setText("×");
+            close.setTextSize(16);
+            close.setTextColor(theme.muted);
+            close.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(dp(25), -1);
+            closeParams.leftMargin = dp(3);
+            tab.addView(close, closeParams);
+            close.setOnClickListener(v -> requestCloseTab(tabFile));
+
+            LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(-2, -1);
+            tabParams.rightMargin = dp(1);
+            tabsRow.addView(tab, tabParams);
+        }
+    }
+
+    private void switchTo(File file) {
+        if (file == null || file.equals(activeFile)) return;
+        cacheActiveBuffer();
+        activeFile = file;
+        String value = buffers.get(key(file));
+        if (value == null) {
+            try {
+                value = projects.readText(file);
+                buffers.put(key(file), value);
+            } catch (IOException ex) {
+                toast(ex.getMessage());
+                return;
+            }
+        }
+        bindEditorText(value);
+        updateTabs();
+    }
+
+    private void requestCloseTab(File file) {
+        if (!dirtyFiles.contains(key(file))) {
+            closeTabNow(file);
+            return;
+        }
+        new AlertDialog.Builder(getContext())
+                .setTitle("Unsaved changes")
+                .setMessage(file.getName() + " has unsaved changes.")
+                .setPositiveButton("Save", (dialog, which) -> {
+                    if (file.equals(activeFile)) saveActiveFile();
+                    else {
+                        try {
+                            projects.writeText(file, buffers.get(key(file)));
+                            dirtyFiles.remove(key(file));
+                        } catch (IOException ex) {
+                            toast("Save failed: " + ex.getMessage());
+                            return;
+                        }
+                    }
+                    closeTabNow(file);
+                })
+                .setNegativeButton("Discard", (dialog, which) -> closeTabNow(file))
+                .setNeutralButton("Cancel", null)
+                .show();
+    }
+
+    private void closeTabNow(File file) {
+        cacheActiveBuffer();
+        openFiles.remove(file);
+        buffers.remove(key(file));
+        dirtyFiles.remove(key(file));
+        if (file.equals(activeFile)) {
+            activeFile = openFiles.isEmpty() ? null : openFiles.get(openFiles.size() - 1);
+            if (activeFile == null) bindEditorText("");
+            else bindEditorText(buffers.get(key(activeFile)));
+        }
+        updateTabs();
+        updateEditorHeader();
+        updateLineNumbers();
+        updateCaretStatus();
+    }
+
+    private boolean containsFile(File file) {
+        for (File opened : openFiles) if (opened.equals(file)) return true;
+        return false;
+    }
+
+    private void showFindDialog() {
+        if (code == null || activeFile == null) {
+            toast("Open a source file first.");
+            return;
+        }
+        EditText query = new EditText(getContext());
+        query.setSingleLine(true);
+        query.setHint("Search in current file");
+        query.setTextColor(theme.text);
+        query.setHintTextColor(theme.muted);
+        query.setPadding(dp(12), dp(8), dp(12), dp(8));
+        new AlertDialog.Builder(getContext())
+                .setTitle("Find")
+                .setView(query)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Find next", (dialog, which) -> {
+                    String term = query.getText().toString();
+                    if (term.length() == 0) return;
+                    String source = code.getText().toString();
+                    int from = Math.max(0, code.getSelectionEnd());
+                    int found = source.indexOf(term, from);
+                    if (found < 0) found = source.indexOf(term);
+                    if (found >= 0) {
+                        code.requestFocus();
+                        code.setSelection(found, found + term.length());
+                        updateCaretStatus();
+                    } else {
+                        toast("No match found.");
+                    }
+                }).show();
+    }
+
+    private void openDrawer() {
+        if (drawerPanel == null) return;
+        populateDrawer();
+        drawerOpen = true;
+        drawerScrim.setVisibility(VISIBLE);
+        drawerPanel.setVisibility(VISIBLE);
+        drawerPanel.bringToFront();
+        drawerScrim.bringToFront();
+        drawerPanel.bringToFront();
+    }
+
+    private void closeDrawer() {
+        drawerOpen = false;
+        if (drawerPanel != null) drawerPanel.setVisibility(GONE);
+        if (drawerScrim != null) drawerScrim.setVisibility(GONE);
+    }
+
+    private void populateDrawer() {
+        if (drawerPanel == null) return;
+        drawerPanel.removeAllViews();
+        LinearLayout titleBar = new LinearLayout(getContext());
+        titleBar.setGravity(Gravity.CENTER_VERTICAL);
+        titleBar.setPadding(dp(14), dp(8), dp(8), dp(8));
+        TextView title = new TextView(getContext());
+        title.setText("EXPLORER");
+        title.setTextColor(theme.text);
+        title.setTextSize(11);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        titleBar.addView(title, new LinearLayout.LayoutParams(0, dp(40), 1));
+        TextView close = toolButton("×");
+        close.setOnClickListener(v -> closeDrawer());
+        titleBar.addView(close, new LinearLayout.LayoutParams(dp(34), dp(38)));
+        drawerPanel.addView(titleBar);
+
+        LinearLayout actions = new LinearLayout(getContext());
+        actions.setPadding(dp(9), 0, dp(9), dp(8));
+        TextView newFile = drawerAction("+ File");
+        newFile.setOnClickListener(v -> promptCreate(false));
+        TextView newFolder = drawerAction("+ Folder");
+        newFolder.setOnClickListener(v -> promptCreate(true));
+        actions.addView(newFile, new LinearLayout.LayoutParams(0, dp(38), 1));
+        LinearLayout.LayoutParams folderParams = new LinearLayout.LayoutParams(0, dp(38), 1);
+        folderParams.leftMargin = dp(6);
+        actions.addView(newFolder, folderParams);
+        drawerPanel.addView(actions);
+
+        TextView path = new TextView(getContext());
+        path.setText("  " + relativeDirectory(selectedDirectory));
+        path.setTextColor(theme.muted);
+        path.setTextSize(10);
+        path.setSingleLine(true);
+        path.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        path.setPadding(dp(12), dp(7), dp(12), dp(7));
+        path.setBackgroundColor(theme.panelAlt);
+        drawerPanel.addView(path);
+
+        ScrollView scroll = new ScrollView(getContext());
+        drawerRows = new LinearLayout(getContext());
+        drawerRows.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(drawerRows);
+        drawerPanel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        appendFolder(projects.getActiveProject(), 0);
+        TextView hint = new TextView(getContext());
+        hint.setText("Swipe from the left edge to open this panel");
+        hint.setTextColor(theme.muted);
+        hint.setTextSize(9);
+        hint.setPadding(dp(12), dp(8), dp(12), dp(10));
+        drawerPanel.addView(hint);
+    }
+
+    private void appendFolder(File folder, int depth) {
+        if (drawerRows == null || depth > 7) return;
+        try {
+            List<ProjectManager.ProjectEntry> children = projects.listChildren(folder);
+            for (ProjectManager.ProjectEntry entry : children) {
+                File file = entry.file;
+                boolean directory = entry.directory;
+                LinearLayout row = new LinearLayout(getContext());
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10 + depth * 13), 0, dp(8), 0);
+                row.setMinimumHeight(dp(38));
+                row.setBackgroundColor(directory ? theme.panel : theme.background);
+
+                TextView icon = new TextView(getContext());
+                icon.setText(directory ? (expandedFolders.contains(key(file)) ? "⌄" : "›") : fileIcon(file));
+                icon.setTextColor(directory ? theme.accent : theme.blue);
+                icon.setTextSize(15);
+                icon.setGravity(Gravity.CENTER);
+                row.addView(icon, new LinearLayout.LayoutParams(dp(24), -1));
+
+                TextView name = new TextView(getContext());
+                name.setText(file.getName());
+                name.setTextColor(directory ? theme.text : theme.muted);
+                name.setTextSize(12);
+                name.setTypeface(directory ? Typeface.DEFAULT_BOLD : appearance.getUiTypeface());
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                row.addView(name, new LinearLayout.LayoutParams(0, -1, 1));
+                drawerRows.addView(row, new LinearLayout.LayoutParams(-1, dp(39)));
+
+                row.setOnClickListener(v -> {
+                    if (directory) {
+                        selectedDirectory = file;
+                        if (expandedFolders.contains(key(file))) expandedFolders.remove(key(file));
+                        else expandedFolders.add(key(file));
+                        populateDrawer();
+                    } else {
+                        openFile(file, true);
+                    }
+                });
+                if (directory && expandedFolders.contains(key(file))) appendFolder(file, depth + 1);
+            }
+        } catch (IOException ex) {
+            toast("Cannot list folder: " + ex.getMessage());
+        }
+    }
+
+    private void promptCreate(boolean folder) {
+        EditText name = new EditText(getContext());
+        name.setSingleLine(true);
+        name.setTextColor(theme.text);
+        name.setHintTextColor(theme.muted);
+        name.setHint(folder ? "Folder name" : "Example.java");
+        name.setPadding(dp(12), dp(8), dp(12), dp(8));
+        new AlertDialog.Builder(getContext())
+                .setTitle(folder ? "New folder" : "New file")
+                .setMessage("Create inside: " + relativeDirectory(selectedDirectory))
+                .setView(name)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Create", (dialog, which) -> {
+                    String value = name.getText().toString();
+                    try {
+                        if (folder) {
+                            File created = projects.createFolder(selectedDirectory, value);
+                            expandedFolders.add(key(selectedDirectory));
+                            expandedFolders.add(key(created));
+                            populateDrawer();
+                            setStatus("Folder created  •  " + created.getName());
+                            toast("Folder created.");
+                        } else {
+                            File created = projects.createFile(selectedDirectory, value);
+                            buffers.put(key(created), "");
+                            openFile(created, true);
+                            setStatus("New file  •  " + created.getName());
+                        }
+                    } catch (IOException ex) {
+                        toast("Create failed: " + ex.getMessage());
+                    }
+                }).show();
+    }
+
+    private TextView toolButton(String value) {
+        TextView view = new TextView(getContext());
+        view.setText(value);
+        view.setTextColor(theme.text);
+        view.setTextSize(12);
+        view.setTypeface(appearance.getUiTypeface(), Typeface.BOLD);
+        view.setGravity(Gravity.CENTER);
+        view.setBackgroundColor(theme.panelAlt);
+        view.setPadding(dp(5), 0, dp(5), 0);
+        return view;
+    }
+
+    private TextView drawerAction(String value) {
+        TextView view = toolButton(value);
+        view.setTextSize(11);
+        view.setTextColor(theme.accent);
+        return view;
+    }
+
+    private String relativeDirectory(File directory) {
+        if (directory == null || directory.equals(projects.getActiveProject())) {
+            return projects.getActiveProject().getName();
+        }
+        String relative = projects.getActiveProject().toURI().relativize(directory.toURI()).getPath();
+        return projects.getActiveProject().getName() + "/" + relative;
+    }
+
+    private File findInitialFile() {
+        File preferred = new File(projects.getActiveProject(),
+                "app/src/main/java/com/example/starter/MainActivity.java");
+        if (preferred.isFile()) return preferred;
+        for (ProjectManager.ProjectEntry entry : projects.listEntries()) {
+            if (!entry.directory && isTextFile(entry.file)) return entry.file;
+        }
+        return null;
+    }
+
+    private static boolean isTextFile(File file) {
+        String ext = extension(file.getName());
+        switch (ext) {
+            case "java": case "kt": case "kts": case "xml": case "json":
+            case "gradle": case "properties": case "md": case "txt":
+            case "js": case "ts": case "html": case "htm": case "css":
+            case "scss": case "c": case "cc": case "cpp": case "h": case "hpp":
+            case "py": case "sh": case "bash": case "yml": case "yaml":
+            case "sql": case "svg": case "pro": case "toml": case "ini":
+            case "gitignore": case "cmake": case "makefile":
+                return true;
+            default:
+                return file.getName().startsWith(".") && !file.getName().equals(".DS_Store");
+        }
+    }
+
+    private static String fileIcon(File file) {
+        String ext = extension(file.getName());
+        if ("java".equals(ext) || "kt".equals(ext)) return "J";
+        if ("xml".equals(ext) || "html".equals(ext)) return "<>";
+        if ("js".equals(ext) || "ts".equals(ext)) return "JS";
+        if ("json".equals(ext)) return "{}";
+        if ("gradle".equals(ext)) return "G";
+        if ("css".equals(ext)) return "#";
+        if ("md".equals(ext)) return "M";
+        return "·";
+    }
+
+    private static String extension(String name) {
+        int dot = name == null ? -1 : name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.US);
+    }
+
+    private static String key(File file) {
+        try { return file.getCanonicalPath(); }
+        catch (IOException ex) { return file.getAbsolutePath(); }
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void toast(String message) {
+        Toast.makeText(getContext(), message, Toast.LENGTH_LONG).show();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            edgeStartX = event.getX();
+            edgeStartY = event.getY();
+            edgeTracking = edgeStartX <= dp(22);
+            edgeConsumed = false;
+        } else if (edgeTracking && action == MotionEvent.ACTION_MOVE) {
+            float dx = event.getX() - edgeStartX;
+            float dy = event.getY() - edgeStartY;
+            if (dx >= dp(72) && Math.abs(dy) < dp(130)) {
+                edgeConsumed = true;
+                openDrawer();
+                return true;
+            }
+        }
+        if (edgeConsumed) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                edgeTracking = false;
+                edgeConsumed = false;
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) edgeTracking = false;
+        return super.dispatchTouchEvent(event);
+    }
+}
