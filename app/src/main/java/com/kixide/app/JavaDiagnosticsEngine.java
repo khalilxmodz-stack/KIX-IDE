@@ -113,7 +113,7 @@ final class JavaDiagnosticsEngine {
                 compilerText += (compilerText.length() == 0 ? "" : "\n")
                         + standardError.toString();
             }
-            List<Diagnostic> diagnostics = parseDiagnostics(compilerText, projectRoot, activeSnapshotPath(work));
+            List<Diagnostic> diagnostics = parseDiagnostics(compilerText, projectRoot, activeSnapshotPath(work), activeFile);
             String summary = success
                     ? "ECJ: no errors." : "ECJ found " + count(diagnostics, "ERROR")
                     + " error(s) and " + count(diagnostics, "WARNING") + " warning(s).";
@@ -140,12 +140,12 @@ final class JavaDiagnosticsEngine {
         command.append("-proc:none -encoding UTF-8 -source 8 -target 8 ");
         command.append("-warn:none ");
         command.append("-bootclasspath ").append(quote(toolchain.androidJar.getAbsolutePath())).append(' ');
-        command.append("-classpath ");
-        for (int i = 0; i < classpath.size(); i++) {
-            if (i > 0) command.append(quote(File.pathSeparator));
-            command.append(quote(classpath.get(i).getAbsolutePath()));
+        StringBuilder joinedClasspath = new StringBuilder();
+        for (File entry : classpath) {
+            if (joinedClasspath.length() > 0) joinedClasspath.append(File.pathSeparator);
+            joinedClasspath.append(entry.getAbsolutePath());
         }
-        command.append(' ');
+        command.append("-classpath ").append(quote(joinedClasspath.toString())).append(' ');
         command.append("-d ").append(quote(classes.getAbsolutePath())).append(' ');
         for (File source : sources) {
             command.append(quote(source.getAbsolutePath())).append(' ');
@@ -153,7 +153,7 @@ final class JavaDiagnosticsEngine {
         return command.toString();
     }
 
-    private static List<Diagnostic> parseDiagnostics(String output, File projectRoot, File activeSnapshot) {
+    private static List<Diagnostic> parseDiagnostics(String output, File projectRoot, File activeSnapshot, File activeOriginal) {
         List<Diagnostic> result = new ArrayList<>();
         if (output == null || output.length() == 0) return result;
         String[] lines = output.replace("\r", "").split("\n");
@@ -188,7 +188,7 @@ final class JavaDiagnosticsEngine {
             }
             if (message.length() == 0) message = severity + " reported by ECJ.";
 
-            File file = resolveDiagnosticFile(pathText, projectRoot, activeSnapshot);
+            File file = resolveDiagnosticFile(pathText, projectRoot, activeSnapshot, activeOriginal);
             result.add(new Diagnostic(file, file == null ? pathText : file.getName(),
                     line, column, severity, message, snippet));
             i = Math.max(i, cursor - 1);
@@ -208,7 +208,7 @@ final class JavaDiagnosticsEngine {
             File file = new File(value);
             if (!file.isAbsolute()) file = new File(projectRoot, value);
             file = file.getCanonicalFile();
-            if (file.equals(snapshot.getCanonicalFile())) return null;
+            if (file.equals(snapshot.getCanonicalFile())) return activeOriginal;
             return isInside(projectRoot, file) ? file : null;
         } catch (Exception ignored) {
             return null;
