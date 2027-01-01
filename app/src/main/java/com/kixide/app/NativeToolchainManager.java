@@ -42,8 +42,7 @@ final class NativeToolchainManager {
         if (!destination.mkdirs()) throw new IOException("Cannot create native toolchain folder.");
         try {
             SafFileImporter.copyTree(context.getContentResolver(), treeUri, destination, 30000, MAX_IMPORT_BYTES);
-            preferences.edit().putString(KEY_ACTIVE, destination.getName()).apply();
-            return getActiveToolchain();
+            return activateCandidate(destination);
         } catch (IOException ex) {
             deleteRecursively(destination);
             throw ex;
@@ -86,8 +85,7 @@ final class NativeToolchainManager {
                     zip.closeEntry();
                 }
             }
-            preferences.edit().putString(KEY_ACTIVE, destination.getName()).apply();
-            return getActiveToolchain();
+            return activateCandidate(destination);
         } catch (IOException ex) {
             deleteRecursively(destination);
             throw ex;
@@ -226,6 +224,18 @@ final class NativeToolchainManager {
         } catch (Exception ex) {
             return new BuildResult(false, "Native build failed: " + ex.getMessage());
         }
+    }
+
+
+    private NativeToolchainInfo activateCandidate(File destination) {
+        String previous = preferences.getString(KEY_ACTIVE, null);
+        preferences.edit().putString(KEY_ACTIVE, destination.getName()).commit();
+        NativeToolchainInfo candidate = getActiveToolchain();
+        if (!candidate.ready) {
+            if (previous == null) preferences.edit().remove(KEY_ACTIVE).commit();
+            else preferences.edit().putString(KEY_ACTIVE, previous).commit();
+        }
+        return candidate;
     }
 
     synchronized void clear() { preferences.edit().remove(KEY_ACTIVE).apply(); }
