@@ -1,57 +1,120 @@
-# KIX IDE toolchain package format
+# KIX IDE offline Android toolchain
 
-KIX IDE does not ship a compiler in this first stage. Users import a toolchain folder or ZIP, which is copied into the app-private storage area. The active package is remembered between launches.
+KIX IDE performs APK builds locally on the Android device. It does not call a remote build server. Compiler and Android platform files are imported by the user.
 
-## Package layout
+## Required package layout
 
-The ZIP root (or selected folder root) must contain:
+Import the folder below or ZIP it and import the ZIP. A ZIP may contain one wrapper directory around the package.
 
-```text
-kix-toolchain/
-├── kix-toolchain.json
-└── bin/
-    └── kix-build
-```
+    kix-toolchain/
+    ├── kix-toolchain.json
+    ├── platforms/
+    │   └── android-35/
+    │       └── android.jar
+    ├── compiler/
+    │   ├── ecj.dex.jar
+    │   └── d8.dex.jar
+    └── bin/
+        ├── aapt2
+        ├── zipalign
+        └── apksigner
 
-A ZIP may include one additional wrapper directory around this package; KIX IDE searches the import root and its immediate child folders for the manifest.
+## Manifest example
 
-## Manifest
+    {
+      "name": "KIX Offline Android Toolchain",
+      "version": "0.2.0",
+      "hostAbi": "armeabi-v7a",
+      "targetAbis": ["armeabi-v7a"],
+      "compileSdk": 35,
+      "androidJar": "platforms/android-35/android.jar",
+      "ecjDexJar": "compiler/ecj.dex.jar",
+      "d8DexJar": "compiler/d8.dex.jar",
+      "aapt2": "bin/aapt2",
+      "zipalign": "bin/zipalign",
+      "apksigner": "bin/apksigner"
+    }
 
-```json
-{
-  "name": "KIX Android ARM Toolchain",
-  "version": "0.1.0",
-  "hostAbi": "armeabi-v7a",
-  "targetAbis": ["armeabi-v7a"],
-  "entrypoint": "bin/kix-build"
-}
-```
+All paths are relative to the manifest directory. KIX rejects paths that escape the imported package.
 
-- `hostAbi` describes the CPU/OS ABI of the compiler executable that runs on the phone.
-- `targetAbis` describes the native ABIs the build tool can produce.
-- `entrypoint` is relative to the package root. It must not escape that root.
-- A native ELF entrypoint must be little-endian ELF32 for ARM (e_machine = EM_ARM). A shell entrypoint must start with `#!/system/bin/sh` or `#!/system/bin/env sh`; every native child tool it invokes must also be Android/ARMv7 compatible.
+## Tool requirements
 
-A Linux x86/x64 compiler, or a Linux ARM binary linked against glibc, is not made Android-compatible merely by renaming it. The manifest and ELF checks are preliminary checks, not a complete ABI/linker dependency audit.
+### Android platform
 
-## Build command contract
+- android.jar must come from the Android platform whose API level is declared by compileSdk.
+- The builder uses this JAR as the Java boot/class path and as the AAPT2 framework include.
 
-KIX IDE invokes the entrypoint directly (not through a desktop shell):
+### ECJ Java compiler
 
-```sh
-bin/kix-build \
-  --project /absolute/path/to/project \
-  --output /absolute/path/to/output \
-  --variant debug \
-  --abi armeabi-v7a
-```
+- ecj.dex.jar must be a ZIP/JAR containing classes.dex.
+- It must expose org.eclipse.jdt.core.compiler.batch.BatchCompiler and its static compile(String, PrintWriter, PrintWriter, CompilationProgress) method.
+- The app invokes ECJ inside its Android process using DexClassLoader.
+- A desktop-only ECJ JAR containing only .class files is not sufficient; it must be converted to DEX for the Android runtime.
 
-The tool may also read `KIX_TARGET_ABI`, `ANDROID_ABI`, and `KIX_VARIANT` from its environment. It should return exit code 0 only after writing a valid APK to the supplied output directory. The APK must contain AndroidManifest.xml. Any native shared libraries packaged in the APK must be under `lib/armeabi-v7a/`; APKs containing other native ABIs are rejected. Non-zero exit codes are shown in the Build Console.
+### D8
 
-## Security and import limits
+- d8.dex.jar must contain classes.dex and expose com.android.tools.r8.D8 with a static main(String[]) entrypoint.
+- D8 runs in-process through DexClassLoader.
+- It receives --min-api, --lib android.jar, the compiled application classes JAR and any JAR dependencies under app/libs/.
 
-- Folder and ZIP imports are copied into app-private storage.
+### AAPT2, zipalign and apksigner
+
+These are executed as local processes. They must be Android ARMv7 executables linked for Android's Bionic environment, or Android shell scripts that launch compatible Android ARMv7 child tools. KIX checks the ELF class, byte order and ARM machine identifier before accepting native executables.
+
+- AAPT2 must support compile --dir ... -o ... and link -o ... --manifest ... -I ... --java ... operations.
+- zipalign must support zipalign -f -p 4 input.apk output.apk.
+- apksigner must support the Android SDK CLI sign and verify commands, including --ks-pass env:KIX_KS_PASS and --key-pass env:KIX_KEY_PASS.
+
+Official Android SDK Build Tools downloaded for desktop Linux x86-64 are not Android/ARM executables. Renaming them or placing them in an ARM folder does not make them compatible. A matching ELF header is a preliminary check, not a full audit of linker dependencies.
+
+## Build pipeline implemented in KIX
+
+1. Find the application module and AndroidManifest.xml.
+2. Read minSdkVersion and targetSdkVersion from the manifest.
+3. Compile resources with AAPT2 when a res folder exists, then link the manifest/resources and generate R.java.
+4. Compile application Java and generated R.java with ECJ (Java 8 source/target).
+5. Package compiled .class files and convert them to DEX with D8.
+6. Merge the AAPT2 resource APK, DEX files, assets and jniLibs/armeabi-v7a.
+7. Align the APK with zipalign.
+8. Sign with the user-imported JKS or PKCS12 keystore using apksigner.
+9. Run apksigner verify and check the final APK archive/manifest/ABI.
+
+The build toolchain and Java compiler run on-device. The build output is saved in KIX private storage; use Export APK on the Build page to copy it to shared storage.
+
+## Supported project layout (initial local builder)
+
+    MyApp/
+    └── app/
+        ├── build.gradle
+        └── src/main/
+            ├── AndroidManifest.xml
+            ├── java/
+            ├── res/
+            ├── assets/
+            └── jniLibs/
+                └── armeabi-v7a/
+
+If the project has no app/ directory, KIX treats the selected project root as the application module. JAR dependencies under app/libs/ are passed to ECJ and D8.
+
+This is a native first-stage builder, not a Gradle interpreter: Gradle scripts are not executed and their plugins, Maven dependencies, AAR dependency resolution, manifest merging, product flavors, resource shrinking, bundles and dynamic features are not supported yet. Use a self-contained source/resource project that follows the layout above.
+
+## Signing keys
+
+Import a JKS or PKCS12 key from the Build page, then enter its alias, keystore password and key password. Passwords are supplied to the signer through temporary environment variables and are not saved in KIX preferences. The keystore itself is copied into KIX private app storage.
+
+For release distribution, use your own private key and keep a secure backup. A development/debug key is not suitable as a long-term release identity. Never share your keystore or passwords.
+
+## ARMv7 behavior and limitations
+
+- The Android application is Java-only at this stage. It runs on 32-bit Android systems that support its minSdk; native libraries added to KIX itself must be built for armeabi-v7a.
+- App native libraries are copied only from app/src/main/jniLibs/armeabi-v7a/. Other ABI folders containing .so files cause the build to stop rather than silently package an incompatible library.
+- The build output is checked for AndroidManifest.xml and unexpected native ABIs.
+- KIX does not yet compile C/C++ source code or build AABs. NDK/Clang integration is a later milestone.
+- A correct manifest and ELF header do not guarantee every imported tool will run: all transitive shared-library dependencies must also be available on the Android device.
+
+## Import safety
+
+- Toolchain folder and ZIP imports are copied into private storage.
 - ZIP path traversal entries are rejected.
-- Folder imports are limited to 20,000 files and 768 MiB.
-- ZIP extraction is limited to 20,000 entries and 768 MiB expanded content.
-- Imported code is user-supplied executable content. Only import toolchains from sources you trust.
+- Toolchain imports are capped at 30,000 entries and 1 GiB expanded size.
+- Imported compiler executables are user-supplied code. Import only packages you trust.
