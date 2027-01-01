@@ -15,7 +15,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.BufferedReader;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -133,7 +132,7 @@ final class NativeToolchainManager {
             clang.setExecutable(true, true);
             clangxx.setExecutable(true, true);
             String version = probe(clang);
-            if (version.startsWith("Unable to start") || version.startsWith("Compiler test timed out"))
+            if (version.startsWith("Unable to start") || version.startsWith("Compiler test timed out")\n                    || version.startsWith("Clang returned exit code"))
                 throw new IOException(version);
             return new NativeToolchainInfo(root, clang, clangxx, sysroot, api, true,
                     "Ready — " + firstLine(version) + " | target armv7a-linux-androideabi" + api);
@@ -179,7 +178,8 @@ final class NativeToolchainManager {
             ProcessBuilder builder = new ProcessBuilder(command);
             builder.directory(safeRoot);
             builder.redirectErrorStream(true);
-            builder.environment().put("PATH", compiler.getParent() + ":" + System.getenv("PATH"));
+            String systemPath = System.getenv("PATH");
+            builder.environment().put("PATH", compiler.getParent() + (systemPath == null ? "" : ":" + systemPath));
             Process process = builder.start();
             StringBuilder log = new StringBuilder();
             Thread reader = new Thread(() -> {
@@ -242,7 +242,9 @@ final class NativeToolchainManager {
                     int exit = process.exitValue();
                     reader.join(500);
                     if (exit != 0) return "Clang returned exit code " + exit;
-                    return output.toString();
+                    String versionText = output.toString();
+                    if (versionText.trim().length() == 0) return "Clang version probe returned no output.";
+                    return versionText;
                 } catch (IllegalThreadStateException running) {
                     Thread.sleep(100);
                 }
