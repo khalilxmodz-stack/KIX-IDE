@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     private LinearLayout panel;
     private TextView buildLog;
     private CodeWorkspaceView editorWorkspace;
-    private String editorThemeId;
+    private String editorAppearanceKey;
     private File lastBuiltApk;
     private File pendingExportApk;
     private String lastBuildLogText = "";
@@ -181,6 +181,9 @@ public class MainActivity extends Activity {
         sample.setOnClickListener(v -> {
             try {
                 projects.createStarterProject();
+                editorWorkspace = null;
+                editorAppearanceKey = null;
+                selectedPage = 0;
                 render();
                 toast("Starter project created");
             } catch (IOException ex) { toast(ex.getMessage()); }
@@ -609,7 +612,7 @@ public class MainActivity extends Activity {
             worker.execute(() -> {
                 try {
                     projects.importProjectTree(uri);
-                    runOnUiThread(() -> { editorWorkspace = null; editorThemeId = null; selectedPage = 1; render(); toast("Project imported."); });
+                    runOnUiThread(() -> { editorWorkspace = null; editorAppearanceKey = null; selectedPage = 1; render(); toast("Project imported."); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("Project import failed: " + ex.getMessage()));
                 }
@@ -629,7 +632,7 @@ public class MainActivity extends Activity {
             worker.execute(() -> {
                 try {
                     ToolchainManager.ToolchainInfo result = toolchains.importZip(uri);
-                    runOnUiThread(() -> { selectedPage = 1; render(); toast(result.status); });
+                    runOnUiThread(() -> { selectedPage = 2; render(); toast(result.status); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("ZIP import failed: " + ex.getMessage()));
                 }
@@ -676,6 +679,11 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String editorAppearanceKey() {
+        return appearance.getTheme().id + "|" + appearance.getFont() + "|"
+                + appearance.getEditorFont() + "|" + appearance.getFontSize();
+    }
+
     private void renderCodeEditor() {
         String currentTheme = appearance.getTheme().id;
         if (editorWorkspace == null) {
@@ -690,10 +698,10 @@ public class MainActivity extends Activity {
                             render();
                         }
                     });
-            editorThemeId = currentTheme;
-        } else if (!currentTheme.equals(editorThemeId)) {
+            editorAppearanceKey = editorAppearanceKey();
+        } else if (!editorAppearanceKey().equals(editorAppearanceKey)) {
             editorWorkspace.applyTheme(appearance.getTheme());
-            editorThemeId = currentTheme;
+            editorAppearanceKey = editorAppearanceKey();
         }
         page.setPadding(0, 0, 0, 0);
         page.addView(editorWorkspace, new LinearLayout.LayoutParams(-1, -1));
@@ -713,7 +721,7 @@ public class MainActivity extends Activity {
                                 render();
                             }
                         });
-                editorThemeId = appearance.getTheme().id;
+                editorAppearanceKey = editorAppearanceKey();
             }
             editorWorkspace.openFile(file, true);
             selectedPage = 0;
