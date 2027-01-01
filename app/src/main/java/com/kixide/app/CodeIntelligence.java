@@ -85,7 +85,7 @@ final class CodeIntelligence {
             }
         } else {
             for (int i = at; i >= 0; i--) {
-                if (!isCodePosition(source, i)) continue;
+                if (!codeMask[i]) continue;
                 char c = source.charAt(i);
                 if (c == ch) depth++;
                 else if (c == target && --depth == 0) return new int[]{i, at};
