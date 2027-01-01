@@ -224,12 +224,18 @@ final class OfflineAndroidBuildEngine {
         command.append("-d ").append(quote(classes.getAbsolutePath())).append(' ');
         for (File source : sources) command.append(quote(source.getAbsolutePath())).append(' ');
 
-        File optimizedDex = new File(optimized, "ecj");
-        mkdir(optimizedDex);
-        DexClassLoader loader = new DexClassLoader(
-                toolchain.ecjDexJar.getAbsolutePath(), optimizedDex.getAbsolutePath(),
-                null, context.getClassLoader());
-        Class<?> compiler = Class.forName("org.eclipse.jdt.core.compiler.batch.BatchCompiler", true, loader);
+        Class<?> compiler;
+        try {
+            // Prefer the ECJ library packaged inside KIX so an imported DEX ECJ JAR is optional.
+            compiler = Class.forName("org.eclipse.jdt.core.compiler.batch.BatchCompiler");
+        } catch (ClassNotFoundException embeddedMissing) {
+            File optimizedDex = new File(optimized, "ecj");
+            mkdir(optimizedDex);
+            DexClassLoader loader = new DexClassLoader(
+                    toolchain.ecjDexJar.getAbsolutePath(), optimizedDex.getAbsolutePath(),
+                    null, context.getClassLoader());
+            compiler = Class.forName("org.eclipse.jdt.core.compiler.batch.BatchCompiler", true, loader);
+        }
         Method compile = findBatchCompileMethod(compiler);
         StringWriter output = new StringWriter();
         StringWriter errors = new StringWriter();
