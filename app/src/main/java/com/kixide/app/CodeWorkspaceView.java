@@ -985,6 +985,12 @@ final class CodeWorkspaceView extends FrameLayout {
             final List<JavaDiagnosticsEngine.Diagnostic> issues = new ArrayList<>(result.diagnostics);
             final String summary = result.summary;
             final boolean available = result.available;
+            if (!available) {
+                for (CodeIntelligence.Diagnostic item : CodeIntelligence.javaDiagnostics(source)) {
+                    issues.add(new JavaDiagnosticsEngine.Diagnostic(file, file.getName(),
+                            item.line, item.column, "ERROR", item.message, ""));
+                }
+            }
             getHandler().post(() -> {
                 if (generation != diagnosticsGeneration || activeFile == null
                         || !activeFile.equals(file) || code == null
@@ -1156,7 +1162,6 @@ final class CodeWorkspaceView extends FrameLayout {
         handler.removeCallbacks(highlightTask);
         dismissCompletion();
         diagnosticsGeneration++;
-        diagnosticsWorker.shutdownNow();
     }
 
     private static final class EditorSnapshot {
