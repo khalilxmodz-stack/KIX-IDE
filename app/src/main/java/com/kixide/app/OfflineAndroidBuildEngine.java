@@ -19,6 +19,8 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.JarEntry;
@@ -142,17 +144,20 @@ final class OfflineAndroidBuildEngine {
             File finalApk = new File(outputDirectory, project.getName() + "-" + variant + ".apk");
             if (finalApk.exists() && !finalApk.delete()) throw new IOException("Cannot replace previous APK.");
             log("Signing APK...");
+            Map<String, String> signingEnvironment = new HashMap<>();
+            signingEnvironment.put("KIX_KS_PASS", signing.storePassword);
+            signingEnvironment.put("KIX_KEY_PASS", signing.keyPassword);
             runCommand(new String[] {
                     toolchain.apksigner.getAbsolutePath(), "sign",
                     "--ks", signing.keystore.getAbsolutePath(),
                     "--ks-key-alias", signing.alias,
-                    "--ks-pass", "pass:" + signing.storePassword,
-                    "--key-pass", "pass:" + signing.keyPassword,
+                    "--ks-pass", "env:KIX_KS_PASS",
+                    "--key-pass", "env:KIX_KEY_PASS",
                     "--v1-signing-enabled", "true",
                     "--v2-signing-enabled", "true",
                     "--out", finalApk.getAbsolutePath(),
                     alignedApk.getAbsolutePath()
-            }, project, tmp, "apksigner");
+            }, project, tmp, "apksigner", signingEnvironment);
 
             log("Verifying APK signature...");
             runCommand(new String[] {
@@ -362,10 +367,16 @@ final class OfflineAndroidBuildEngine {
 
     private void runCommand(String[] command, File directory, File temporary, String label)
             throws Exception {
+        runCommand(command, directory, temporary, label, null);
+    }
+
+    private void runCommand(String[] command, File directory, File temporary, String label,
+                            Map<String, String> extraEnvironment) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.directory(directory);
         builder.redirectErrorStream(true);
         builder.environment().put("TMPDIR", temporary.getAbsolutePath());
+        if (extraEnvironment != null) builder.environment().putAll(extraEnvironment);
         Process process;
         try {
             process = builder.start();
@@ -431,7 +442,7 @@ final class OfflineAndroidBuildEngine {
     private static String readGradleValue(File gradleFile, String key) {
         if (!gradleFile.isFile()) return null;
         try {
-            Matcher matcher = Pattern.compile("\\b" + key + "\\s+[\\\"']([^\\\"']+)[\\\"']")
+            Matcher matcher = Pattern.compile("\\b" + key + "\\s*(?:=\\s*)?[\\\"']([^\\\"']+)[\\\"']")
                     .matcher(readText(gradleFile));
             return matcher.find() ? matcher.group(1).trim() : null;
         } catch (Exception ignored) {
