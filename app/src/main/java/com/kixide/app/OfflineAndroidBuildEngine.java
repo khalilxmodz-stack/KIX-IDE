@@ -27,8 +27,8 @@ import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.JarEntry;
-import java.util.zip.JarOutputStream;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
@@ -238,8 +238,8 @@ final class OfflineAndroidBuildEngine {
         Object success = compile.invoke(null, command.toString(), out, err, null);
         out.flush();
         err.flush();
-        if (output.length() > 0) log(output.toString());
-        if (errors.length() > 0) log(errors.toString());
+        if (output.getBuffer().length() > 0) log(output.toString());
+        if (errors.getBuffer().length() > 0) log(errors.toString());
         if (!(success instanceof Boolean) || !((Boolean) success)) {
             throw new IOException("Java compilation failed. Review ECJ diagnostics above.");
         }
