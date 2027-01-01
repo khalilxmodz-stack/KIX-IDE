@@ -32,6 +32,15 @@ The APK is written to app/build/outputs/apk/debug/.
 
 KIX IDE has minSdk 23 and intentionally avoids AndroidX and runtime UI dependencies. It is Java-only today, so it can run on supported 32-bit Android devices; native libraries added to KIX itself must target armeabi-v7a.
 
+
+## Code editor and native workflow
+
+The Code workspace now includes offline completion suggestions, per-file Undo/Redo history, Find & Replace, Go to Line, matching-bracket highlighting, a Problems panel and conservative Java lexical diagnostics. Suggestions are based on language keywords and identifiers found in the open buffer. The Java diagnostics currently detect unmatched delimiters and unterminated strings/comments; they are not a full ECJ/JDT semantic compiler or type checker.
+
+The integrated project terminal provides project-scoped commands (\`help\`, \`pwd\`, \`ls\`, \`cd\`, \`cat\`, \`mkdir\`, \`touch\`, \`rm\`, \`find\`, \`grep\`, \`echo\`). It intentionally does not evaluate arbitrary shell command strings or execute programs outside the project sandbox.
+
+C and C++ files can be edited and syntax-colored. To compile a native file on a 32-bit ARM Android device, import a compatible **on-device Android ARMv7 Clang + sysroot** package from the Tools page. See [docs/NDK_ARMV7.md](docs/NDK_ARMV7.md). Desktop NDK compiler archives are not executable on ARMv7 Android, even when configured to target \`armeabi-v7a\`.
+
 ## Build another Android app inside KIX IDE
 
 The on-device builder does not download dependencies or use a remote build server. Import the complete Android ARMv7 toolchain package described in docs/TOOLCHAIN_FORMAT.md. Debug builds use a bundled development-only key automatically; Release builds require a user-imported JKS/PKCS12 key.
