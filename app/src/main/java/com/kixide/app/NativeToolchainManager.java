@@ -743,13 +743,25 @@ final class NativeToolchainManager {
     }
 
     static final class NativeToolchainInfo {
-        final File root, clang, clangxx, sysroot;
+        final File root, clang, clangxx, sysroot, cmake, cmakeRoot, make, cmakeToolchain;
         final int minimumApi;
-        final boolean ready;
+        final boolean ready, cmakeReady;
         final String status;
-        NativeToolchainInfo(File root, File clang, File clangxx, File sysroot, int minimumApi, boolean ready, String status) {
-            this.root = root; this.clang = clang; this.clangxx = clangxx; this.sysroot = sysroot;
-            this.minimumApi = minimumApi; this.ready = ready; this.status = status;
+        NativeToolchainInfo(File root, File clang, File clangxx, File sysroot,
+                            File cmake, File cmakeRoot, File make, File cmakeToolchain,
+                            int minimumApi, boolean ready, boolean cmakeReady, String status) {
+            this.root = root;
+            this.clang = clang;
+            this.clangxx = clangxx;
+            this.sysroot = sysroot;
+            this.cmake = cmake;
+            this.cmakeRoot = cmakeRoot;
+            this.make = make;
+            this.cmakeToolchain = cmakeToolchain;
+            this.minimumApi = minimumApi;
+            this.ready = ready;
+            this.cmakeReady = cmakeReady;
+            this.status = status;
         }
     }
     static final class BuildResult {
