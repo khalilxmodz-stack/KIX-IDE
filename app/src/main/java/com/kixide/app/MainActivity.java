@@ -746,6 +746,21 @@ public class MainActivity extends Activity {
     }
 
 
+
+    private void handleNativeProjectBuild() {
+        if (editorWorkspace != null) editorWorkspace.saveActiveFile();
+        toast("Configuring and building the C/C++ project for armeabi-v7a...");
+        worker.execute(() -> {
+            NativeToolchainManager.BuildResult result =
+                    nativeToolchains.buildNativeProject(projects.getActiveProject());
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle(result.success ? "Native project build succeeded" : "Native project build failed")
+                    .setMessage(result.log)
+                    .setPositiveButton("Close", null)
+                    .show());
+        });
+    }
+
     private void handleEditorBuild() {
         File source = editorWorkspace == null ? null : editorWorkspace.getActiveFile();
         if (source != null && isNativeSourceFile(source)) {
@@ -774,10 +789,13 @@ public class MainActivity extends Activity {
     private void renderCodeEditor() {
         String currentTheme = appearance.getTheme().id;
         if (editorWorkspace == null) {
-            editorWorkspace = new CodeWorkspaceView(this, projects, appearance, appearance.getTheme(),
+            editorWorkspace = new CodeWorkspaceView(this, projects, toolchains, appearance, appearance.getTheme(),
                     new CodeWorkspaceView.Listener() {
                         @Override public void onBuildRequested() {
                             handleEditorBuild();
+                        }
+                        @Override public void onNativeBuildRequested() {
+                            handleNativeProjectBuild();
                         }
                         @Override public void onExplorerRequested() {
                             selectedPage = 1;
@@ -801,7 +819,10 @@ public class MainActivity extends Activity {
                             @Override public void onBuildRequested() {
                                 handleEditorBuild();
                             }
-                            @Override public void onExplorerRequested() {
+                        @Override public void onNativeBuildRequested() {
+                            handleNativeProjectBuild();
+                        }
+                        @Override public void onExplorerRequested() {
                                 selectedPage = 1;
                                 render();
                             }
