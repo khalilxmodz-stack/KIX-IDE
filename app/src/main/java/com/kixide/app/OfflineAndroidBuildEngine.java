@@ -472,9 +472,8 @@ final class OfflineAndroidBuildEngine {
     }
 
     private static String quote(String value) {
-        return "\\"" + value.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"") + "\\"";
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
-
     private static void requireToolchain(ToolchainManager.ToolchainInfo toolchain) throws IOException {
         if (toolchain == null || !toolchain.ready) {
             throw new IOException(toolchain == null ? "Import the offline Android toolchain first." : toolchain.status);
