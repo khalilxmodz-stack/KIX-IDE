@@ -276,8 +276,8 @@ public class MainActivity extends Activity {
         panelStart();
         addLabel("APK SIGNING", ACCENT, 10, true);
         File key = signing.getKeystore();
-        addText(key == null ? "No signing keystore imported" : "Keystore: " + key.getName(),
-                key == null ? RED : ACCENT, 12, true);
+        addText("Debug: built-in KIX debug key\nRelease: " + (key == null ? "private keystore not imported" : key.getName()),
+                key == null ? MUTED : ACCENT, 12, true);
         Button importKey = makeButton("Import JKS / PKCS12 keystore", false);
         importKey.setOnClickListener(v -> chooseKeystore());
         panel.addView(importKey);
@@ -327,7 +327,7 @@ public class MainActivity extends Activity {
             export.setOnClickListener(v -> chooseApkExport());
             page.addView(export);
         }
-        addText("For release distribution, use your own private keystore and keep a secure backup. Never share signing passwords.", MUTED, 11, false);
+        addText("Debug builds are signed automatically with the bundled development key. Release builds require your own private keystore and passwords. Never use the public debug key for publishing.", MUTED, 11, false);
     }
 
     private void renderAppearance() {
@@ -436,18 +436,36 @@ public class MainActivity extends Activity {
             render();
             return;
         }
-        final File keystore = signing.getKeystore();
-        if (keystore == null) {
-            toast("Import a JKS or PKCS12 signing keystore first.");
-            return;
-        }
-        final String alias = signingAlias == null ? signing.getAlias() : signingAlias.getText().toString().trim();
-        final String storePass = storePassword == null ? "" : storePassword.getText().toString();
-        final String keyPass = keyPassword == null ? "" : keyPassword.getText().toString();
-        signing.setAlias(alias);
-        if (alias.length() == 0 || storePass.length() == 0 || keyPass.length() == 0) {
-            toast("Enter the signing alias and both passwords.");
-            return;
+
+        final boolean debugBuild = "debug".equals(variant);
+        final File keystore;
+        final String alias;
+        final String storePass;
+        final String keyPass;
+        if (debugBuild) {
+            try {
+                keystore = signing.getDebugKeystore();
+            } catch (IOException ex) {
+                toast("Cannot prepare built-in debug key: " + ex.getMessage());
+                return;
+            }
+            alias = SigningManager.DEBUG_ALIAS;
+            storePass = SigningManager.DEBUG_PASSWORD;
+            keyPass = SigningManager.DEBUG_PASSWORD;
+        } else {
+            keystore = signing.getKeystore();
+            if (keystore == null) {
+                toast("Import your private JKS or PKCS12 release keystore first.");
+                return;
+            }
+            alias = signingAlias == null ? signing.getAlias() : signingAlias.getText().toString().trim();
+            storePass = storePassword == null ? "" : storePassword.getText().toString();
+            keyPass = keyPassword == null ? "" : keyPassword.getText().toString();
+            signing.setAlias(alias);
+            if (alias.length() == 0 || storePass.length() == 0 || keyPass.length() == 0) {
+                toast("Enter the release keystore alias and both passwords.");
+                return;
+            }
         }
 
         buildRunning = true;
