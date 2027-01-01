@@ -95,6 +95,12 @@ final class ProjectTerminal {
         Runnable execute = () -> {
             String command = input.getText().toString().trim();
             if (command.length() == 0) return;
+            if ("clear".equals(command)) {
+                output.setText("");
+                input.setText("");
+                input.requestFocus();
+                return;
+            }
             String result = session.execute(command);
             output.append(session.cwd.getName() + "$ " + command + "\n");
             if (result.length() > 0) output.append(result + "\n");
