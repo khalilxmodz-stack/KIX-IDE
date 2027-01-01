@@ -13,26 +13,26 @@ Import the folder below or ZIP it and import the ZIP. A ZIP may contain one wrap
     │       └── android.jar
     ├── compiler/
     │   ├── ecj.dex.jar
-    │   └── d8.dex.jar
+    │   ├── d8.dex.jar
+    │   └── apksig.dex.jar
     └── bin/
         ├── aapt2
-        ├── zipalign
-        └── apksigner
+        └── zipalign
 
 ## Manifest example
 
     {
       "name": "KIX Offline Android Toolchain",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "hostAbi": "armeabi-v7a",
       "targetAbis": ["armeabi-v7a"],
       "compileSdk": 35,
       "androidJar": "platforms/android-35/android.jar",
       "ecjDexJar": "compiler/ecj.dex.jar",
       "d8DexJar": "compiler/d8.dex.jar",
+      "apksigDexJar": "compiler/apksig.dex.jar",
       "aapt2": "bin/aapt2",
-      "zipalign": "bin/zipalign",
-      "apksigner": "bin/apksigner"
+      "zipalign": "bin/zipalign"
     }
 
 All paths are relative to the manifest directory. KIX rejects paths that escape the imported package.
@@ -57,15 +57,20 @@ All paths are relative to the manifest directory. KIX rejects paths that escape 
 - D8 runs in-process through DexClassLoader.
 - It receives --min-api, --lib android.jar, the compiled application classes JAR and any JAR dependencies under app/libs/.
 
-### AAPT2, zipalign and apksigner
+### AAPT2 and zipalign
 
 These are executed as local processes. They must be Android ARMv7 executables linked for Android's Bionic environment, or Android shell scripts that launch compatible Android ARMv7 child tools. KIX checks the ELF class, byte order and ARM machine identifier before accepting native executables.
 
 - AAPT2 must support compile --dir ... -o ... and link -o ... --manifest ... -I ... --java ... operations.
 - zipalign must support zipalign -f -p 4 input.apk output.apk.
-- apksigner must support the Android SDK CLI sign and verify commands, including --ks-pass env:KIX_KS_PASS and --key-pass env:KIX_KEY_PASS.
 
 Official Android SDK Build Tools downloaded for desktop Linux x86-64 are not Android/ARM executables. Renaming them or placing them in an ARM folder does not make them compatible. A matching ELF header is a preliminary check, not a full audit of linker dependencies.
+
+### APK signing and verification (apksig)
+
+- apksig.dex.jar must contain classes.dex and the com.android.apksig API, including ApkSigner and ApkVerifier.
+- KIX loads apksig with DexClassLoader and calls ApkSigner.Builder to sign, then ApkVerifier to verify the result.
+- Signing takes place in the application process. Keystore passwords are not placed in command-line arguments or saved in preferences.
 
 ## Build pipeline implemented in KIX
 
@@ -76,8 +81,8 @@ Official Android SDK Build Tools downloaded for desktop Linux x86-64 are not And
 5. Package compiled .class files and convert them to DEX with D8.
 6. Merge the AAPT2 resource APK, DEX files, assets and jniLibs/armeabi-v7a.
 7. Align the APK with zipalign.
-8. Sign with the user-imported JKS or PKCS12 keystore using apksigner.
-9. Run apksigner verify and check the final APK archive/manifest/ABI.
+8. Sign with the user-imported JKS or PKCS12 keystore using the apksig library.
+9. Run ApkVerifier and check the final APK archive/manifest/ABI.
 
 The build toolchain and Java compiler run on-device. The build output is saved in KIX private storage; use Export APK on the Build page to copy it to shared storage.
 
@@ -100,7 +105,7 @@ This is a native first-stage builder, not a Gradle interpreter: Gradle scripts a
 
 ## Signing keys
 
-Import a JKS or PKCS12 key from the Build page, then enter its alias, keystore password and key password. Passwords are supplied to the signer through temporary environment variables and are not saved in KIX preferences. The keystore itself is copied into KIX private app storage.
+Import a JKS or PKCS12 key from the Build page, then enter its alias, keystore password and key password. Passwords are held in memory only for the build and char buffers are cleared after signing. The keystore itself is copied into KIX private app storage.
 
 For release distribution, use your own private key and keep a secure backup. A development/debug key is not suitable as a long-term release identity. Never share your keystore or passwords.
 
