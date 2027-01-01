@@ -523,7 +523,7 @@ final class OfflineAndroidBuildEngine {
     private static int readManifestInt(File manifest, String key, int fallback) {
         try {
             String text = readText(manifest);
-            Matcher matcher = Pattern.compile("android:" + key + "\\s*=\\s*[\\"']([0-9]+)[\\"']")
+            Matcher matcher = Pattern.compile("android:" + key + "\\s*=\\s*['\"]([0-9]+)['\"]")
                     .matcher(text);
             return matcher.find() ? Integer.parseInt(matcher.group(1)) : fallback;
         } catch (Exception ignored) {
