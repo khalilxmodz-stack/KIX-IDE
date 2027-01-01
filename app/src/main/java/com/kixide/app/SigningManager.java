@@ -14,6 +14,8 @@ final class SigningManager {
     private static final String PREFS = "kix_signing";
     private static final String KEYSTORE_PATH = "keystore_path";
     private static final String KEY_ALIAS = "key_alias";
+    static final String DEBUG_ALIAS = "kixdebug";
+    static final String DEBUG_PASSWORD = "kixdebug";
     private final Context context;
     private final SharedPreferences preferences;
 
@@ -48,6 +50,31 @@ final class SigningManager {
         if (target.exists() && !target.delete()) throw new IOException("Cannot replace existing keystore.");
         if (!temporary.renameTo(target)) throw new IOException("Cannot save imported keystore.");
         preferences.edit().putString(KEYSTORE_PATH, target.getAbsolutePath()).apply();
+        return target;
+    }
+
+    /** Bundled development-only key. Release builds must use the user's own private key. */
+    synchronized File getDebugKeystore() throws IOException {
+        File folder = new File(context.getFilesDir(), "signing");
+        if (!folder.exists() && !folder.mkdirs()) throw new IOException("Cannot create signing folder.");
+        File target = new File(folder, "kix-debug.jks");
+        if (!target.isFile()) {
+            try (InputStream in = context.getAssets().open("kix-debug.jks");
+                 FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+                out.flush();
+            } catch (IOException ex) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+                throw new IOException("Built-in debug keystore is unavailable.", ex);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            target.setReadable(false, false);
+            //noinspection ResultOfMethodCallIgnored
+            target.setReadable(true, true);
+        }
         return target;
     }
 
