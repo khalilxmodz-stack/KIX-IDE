@@ -18,6 +18,8 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.OutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
@@ -30,6 +32,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_TOOLCHAIN_ZIP = 4103;
     private static final int REQUEST_KEYSTORE = 4104;
     private static final int REQUEST_FONT = 4105;
+    private static final int REQUEST_EXPORT_APK = 4106;
 
     private int BG, PANEL, PANEL_ALT, TEXT, MUTED, ACCENT, BLUE, RED;
     private ProjectManager projects;
@@ -42,6 +45,9 @@ public class MainActivity extends Activity {
     private LinearLayout page;
     private LinearLayout panel;
     private TextView buildLog;
+    private File lastBuiltApk;
+    private File pendingExportApk;
+    private String lastBuildLogText = "";
     private EditText signingAlias;
     private EditText storePassword;
     private EditText keyPassword;
@@ -52,6 +58,11 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         appearance = new AppearanceManager(this);
         signing = new SigningManager(this);
+        String savedApk = getSharedPreferences("kix_builds", MODE_PRIVATE).getString("last_apk_path", null);
+        if (savedApk != null) {
+            File candidate = new File(savedApk);
+            if (candidate.isFile()) lastBuiltApk = candidate;
+        }
         applyTheme();
         try {
             projects = new ProjectManager(this);
@@ -444,7 +455,42 @@ public class MainActivity extends Activity {
     }
 
     private void appendBuildLog(String text) {
+        lastBuildLogText += text;
         if (buildLog != null) buildLog.append(text);
+    }
+
+    private void chooseApkExport() {
+        if (lastBuiltApk == null || !lastBuiltApk.isFile()) {
+            toast("No completed APK is available.");
+            return;
+        }
+        pendingExportApk = lastBuiltApk;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/vnd.android.package-archive");
+        intent.putExtra(Intent.EXTRA_TITLE, pendingExportApk.getName());
+        startActivityForResult(intent, REQUEST_EXPORT_APK);
+    }
+
+    private void exportApk(Uri destination) {
+        final File source = pendingExportApk;
+        if (source == null || !source.isFile()) {
+            toast("The APK file no longer exists.");
+            return;
+        }
+        worker.execute(() -> {
+            try (FileInputStream in = new FileInputStream(source);
+                 OutputStream out = getContentResolver().openOutputStream(destination, "w")) {
+                if (out == null) throw new IOException("Cannot open the selected destination.");
+                byte[] buffer = new byte[16 * 1024];
+                int read;
+                while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+                out.flush();
+                runOnUiThread(() -> toast("APK exported successfully."));
+            } catch (Exception ex) {
+                runOnUiThread(() -> toast("APK export failed: " + ex.getMessage()));
+            }
+        });
     }
 
     private void chooseProject() {
@@ -497,7 +543,9 @@ public class MainActivity extends Activity {
             // Files are copied immediately into private storage.
         }
 
-        if (requestCode == REQUEST_PROJECT) {
+        if (requestCode == REQUEST_EXPORT_APK) {
+            exportApk(uri);
+        } else if (requestCode == REQUEST_PROJECT) {
             toast("Importing project...");
             worker.execute(() -> {
                 try {
