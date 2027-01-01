@@ -72,23 +72,32 @@ final class CodeIntelligence {
         if (at < 0) return null;
         boolean[] codeMask = codePositions(source);
         if (!codeMask[at]) return null;
-        char ch = source.charAt(at);
-        char target = matching(ch);
-        int direction = isOpening(ch) ? 1 : -1;
+        char startChar = source.charAt(at);
+        char[] expected = new char[source.length()];
         int depth = 0;
-        if (direction > 0) {
+        if (isOpening(startChar)) {
             for (int i = at; i < source.length(); i++) {
                 if (!codeMask[i]) continue;
                 char c = source.charAt(i);
-                if (c == ch) depth++;
-                else if (c == target && --depth == 0) return new int[]{at, i};
+                if (isOpening(c)) {
+                    expected[depth++] = matching(c);
+                } else if (isClosing(c)) {
+                    if (depth == 0 || expected[depth - 1] != c) return null;
+                    depth--;
+                    if (depth == 0) return new int[]{at, i};
+                }
             }
         } else {
             for (int i = at; i >= 0; i--) {
                 if (!codeMask[i]) continue;
                 char c = source.charAt(i);
-                if (c == ch) depth++;
-                else if (c == target && --depth == 0) return new int[]{i, at};
+                if (isClosing(c)) {
+                    expected[depth++] = matching(c);
+                } else if (isOpening(c)) {
+                    if (depth == 0 || expected[depth - 1] != c) return null;
+                    depth--;
+                    if (depth == 0) return new int[]{i, at};
+                }
             }
         }
         return null;
@@ -221,6 +230,7 @@ final class CodeIntelligence {
         return c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}';
     }
     private static boolean isOpening(char c) { return c == '(' || c == '[' || c == '{'; }
+    private static boolean isClosing(char c) { return c == ')' || c == ']' || c == '}'; }
     private static char matching(char c) {
         switch (c) {
             case '(': return ')'; case ')': return '(';
