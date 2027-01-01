@@ -57,9 +57,9 @@ final class SigningManager {
     synchronized File getDebugKeystore() throws IOException {
         File folder = new File(context.getFilesDir(), "signing");
         if (!folder.exists() && !folder.mkdirs()) throw new IOException("Cannot create signing folder.");
-        File target = new File(folder, "kix-debug.jks");
+        File target = new File(folder, "kix-debug.p12");
         if (!target.isFile()) {
-            try (InputStream in = context.getAssets().open("kix-debug.jks");
+            try (InputStream in = context.getAssets().open("kix-debug.p12");
                  FileOutputStream out = new FileOutputStream(target)) {
                 byte[] buffer = new byte[8192];
                 int read;
