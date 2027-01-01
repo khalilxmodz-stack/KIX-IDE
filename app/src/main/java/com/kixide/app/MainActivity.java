@@ -7,9 +7,8 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
-import android.view.View;
-import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -18,39 +17,42 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Main KIX IDE workspace. Kept platform-only to stay light on 32-bit Android devices. */
+/** Main KIX IDE workbench, optimized for compact Android screens and ARMv7 devices. */
 public class MainActivity extends Activity {
     private static final int REQUEST_PROJECT = 4101;
     private static final int REQUEST_TOOLCHAIN_FOLDER = 4102;
     private static final int REQUEST_TOOLCHAIN_ZIP = 4103;
+    private static final int REQUEST_KEYSTORE = 4104;
+    private static final int REQUEST_FONT = 4105;
 
-    private static final int BG = 0xff0b1020;
-    private static final int PANEL = 0xff141d30;
-    private static final int PANEL_ALT = 0xff1b2940;
-    private static final int TEXT = 0xffedf4ff;
-    private static final int MUTED = 0xff96a7c2;
-    private static final int ACCENT = 0xff65e6bd;
-    private static final int BLUE = 0xff7da8ff;
-    private static final int RED = 0xffff8b8b;
-
+    private int BG, PANEL, PANEL_ALT, TEXT, MUTED, ACCENT, BLUE, RED;
     private ProjectManager projects;
     private ToolchainManager toolchains;
+    private SigningManager signing;
+    private AppearanceManager appearance;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+
     private LinearLayout root;
     private LinearLayout page;
-    private TextView projectLabel;
+    private LinearLayout panel;
     private TextView buildLog;
+    private EditText signingAlias;
+    private EditText storePassword;
+    private EditText keyPassword;
     private int selectedPage = 0;
     private boolean buildRunning = false;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
+        appearance = new AppearanceManager(this);
+        signing = new SigningManager(this);
+        applyTheme();
         try {
             projects = new ProjectManager(this);
             toolchains = new ToolchainManager(this);
@@ -61,42 +63,61 @@ public class MainActivity extends Activity {
         render();
     }
 
+    private void applyTheme() {
+        AppearanceManager.Theme theme = appearance.getTheme();
+        BG = theme.background;
+        PANEL = theme.panel;
+        PANEL_ALT = theme.panelAlt;
+        TEXT = theme.text;
+        MUTED = theme.muted;
+        ACCENT = theme.accent;
+        BLUE = theme.blue;
+        RED = theme.red;
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(PANEL);
+    }
+
+    private Typeface uiFont() { return appearance.getUiTypeface(); }
+    private Typeface editorFont() { return appearance.getEditorTypeface(); }
+
     private void render() {
+        applyTheme();
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(18), dp(14), dp(18), dp(14));
+        header.setPadding(dp(17), dp(13), dp(17), dp(13));
         header.setBackgroundColor(PANEL);
         TextView brand = new TextView(this);
         brand.setText("KIX  IDE");
         brand.setTextColor(TEXT);
         brand.setTextSize(21);
-        brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        brand.setTypeface(uiFont(), Typeface.BOLD);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         TextView arch = new TextView(this);
         arch.setText("ARMv7  •  32-BIT");
         arch.setTextColor(ACCENT);
         arch.setTextSize(10);
-        arch.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        arch.setTypeface(uiFont(), Typeface.BOLD);
         header.addView(arch);
         root.addView(header);
 
         LinearLayout nav = new LinearLayout(this);
-        nav.setPadding(dp(10), dp(9), dp(10), dp(9));
+        nav.setPadding(dp(5), dp(7), dp(5), dp(7));
         nav.setBackgroundColor(PANEL);
         addNavButton(nav, "Explorer", 0);
-        addNavButton(nav, "Compilers", 1);
+        addNavButton(nav, "Tools", 1);
         addNavButton(nav, "Build", 2);
+        addNavButton(nav, "Style", 3);
         root.addView(nav);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(16), dp(16), dp(16), dp(28));
+        page.setPadding(dp(15), dp(16), dp(15), dp(28));
         scroll.addView(page);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -107,66 +128,72 @@ public class MainActivity extends Activity {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextSize(12);
+        button.setTextSize(11);
+        button.setTypeface(uiFont(), Typeface.BOLD);
         button.setTextColor(selectedPage == index ? ACCENT : MUTED);
         button.setBackgroundTintList(ColorStateList.valueOf(selectedPage == index ? PANEL_ALT : PANEL));
+        button.setPadding(dp(1), 0, dp(1), 0);
         button.setOnClickListener(v -> { selectedPage = index; render(); });
-        nav.addView(button, new LinearLayout.LayoutParams(0, dp(44), 1));
+        nav.addView(button, new LinearLayout.LayoutParams(0, dp(43), 1));
     }
 
     private void showPage(int index) {
         page.removeAllViews();
+        panel = null;
         if (index == 0) renderExplorer();
         else if (index == 1) renderCompilers();
-        else renderBuild();
+        else if (index == 2) renderBuild();
+        else renderAppearance();
     }
 
     private void renderExplorer() {
-        addTitle("Project Explorer", "Manage a local copy of your Android project.");
-        File active = projects.getActiveProject();
+        addTitle("Project Explorer", "Browse and edit a private working copy of your Android project.");
         panelStart();
         addLabel("ACTIVE WORKSPACE", ACCENT, 10, true);
+        File active = projects.getActiveProject();
         addText(active.getName(), TEXT, 17, true);
-        addText(active.getAbsolutePath(), MUTED, 11, false);
+        addText(active.getAbsolutePath(), MUTED, 10, false);
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        Button open = makeButton("Import project folder", true);
+        Button open = makeButton("Import folder", true);
         open.setOnClickListener(v -> chooseProject());
         Button sample = makeButton("New sample", false);
         sample.setOnClickListener(v -> {
             try {
                 projects.createStarterProject();
-                showPage(0);
+                render();
                 toast("Starter project created");
             } catch (IOException ex) { toast(ex.getMessage()); }
         });
-        actions.addView(open, new LinearLayout.LayoutParams(0, dp(48), 1));
-        actions.addView(sample, new LinearLayout.LayoutParams(0, dp(48), 1));
+        actions.addView(open, new LinearLayout.LayoutParams(0, dp(46), 1));
+        actions.addView(sample, new LinearLayout.LayoutParams(0, dp(46), 1));
         panel.addView(actions);
         panelEnd();
 
-        addSectionTitle("FILES");
+        addSectionTitle("PROJECT FILES");
         for (ProjectManager.ProjectEntry entry : projects.listEntries()) {
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10 + entry.depth * 12), dp(10), dp(8), dp(10));
+            row.setPadding(dp(9 + entry.depth * 11), dp(9), dp(7), dp(9));
             row.setBackgroundColor(entry.directory ? PANEL : BG);
             TextView icon = new TextView(this);
             icon.setText(entry.directory ? "▸" : "·");
             icon.setTextColor(entry.directory ? ACCENT : BLUE);
             icon.setTextSize(17);
-            row.addView(icon, new LinearLayout.LayoutParams(dp(24), -2));
+            icon.setTypeface(uiFont());
+            row.addView(icon, new LinearLayout.LayoutParams(dp(23), -2));
             TextView name = new TextView(this);
             name.setText(entry.file.getName());
             name.setTextColor(entry.directory ? TEXT : MUTED);
-            name.setTextSize(13);
-            name.setTypeface(Typeface.DEFAULT, entry.directory ? Typeface.BOLD : Typeface.NORMAL);
+            name.setTextSize(appearance.getFontSize() - 1);
+            name.setTypeface(uiFont(), entry.directory ? Typeface.BOLD : Typeface.NORMAL);
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
             if (!entry.directory) {
                 TextView ext = new TextView(this);
                 ext.setText(extension(entry.file.getName()));
                 ext.setTextColor(MUTED);
-                ext.setTextSize(10);
+                ext.setTextSize(9);
+                ext.setTypeface(uiFont());
                 row.addView(ext);
                 row.setOnClickListener(v -> editFile(entry.file));
             }
@@ -174,55 +201,58 @@ public class MainActivity extends Activity {
             params.bottomMargin = dp(2);
             page.addView(row, params);
         }
-        addText("Files are copied into KIX IDE's private workspace. The original folder is not modified.", MUTED, 11, false);
+        addText("Imported projects are copied to KIX IDE private storage. Your source folder is not modified.", MUTED, 11, false);
     }
 
     private void renderCompilers() {
-        addTitle("Compiler Manager", "Import a compiler folder or ZIP once. KIX IDE stores it privately and restores it on the next launch.");
+        addTitle("Offline Toolchain", "Import once. KIX stores a private copy and restores the active toolchain automatically.");
+        ToolchainManager.ToolchainInfo info = toolchains.getActiveToolchain();
         panelStart();
         addLabel("ACTIVE TOOLCHAIN", ACCENT, 10, true);
-        ToolchainManager.ToolchainInfo info = toolchains.getActiveToolchain();
         if (info == null) {
-            addText("No compiler imported", TEXT, 17, true);
-            addText("Import a KIX toolchain package to enable the Build pipeline.", MUTED, 12, false);
+            addText("No Android build toolchain imported", TEXT, 16, true);
+            addText("Import a complete ARMv7 toolchain ZIP or folder to enable local builds.", MUTED, 12, false);
         } else {
-            addText(info.name + "  •  " + info.version, TEXT, 17, true);
-            addText("Host ABI: " + (info.hostAbi.length() == 0 ? "not declared" : info.hostAbi), MUTED, 12, false);
+            addText(info.name + "  •  " + info.version, TEXT, 16, true);
+            addText("Host ABI: " + info.hostAbi + "  |  Compile SDK: " + info.compileSdk, MUTED, 11, false);
             addText("Location: " + info.root.getAbsolutePath(), MUTED, 10, false);
-            addText(info.status, info.ready ? ACCENT : RED, 12, true);
+            addText(info.status, info.ready ? ACCENT : RED, 11, true);
         }
-        Button folder = makeButton("Import compiler folder", true);
+        Button folder = makeButton("Import toolchain folder", true);
         folder.setOnClickListener(v -> chooseToolchainFolder());
         panel.addView(folder);
-        Button zip = makeButton("Import compiler .zip", false);
+        Button zip = makeButton("Import toolchain ZIP", false);
         zip.setOnClickListener(v -> chooseToolchainZip());
         panel.addView(zip);
         Button clear = makeButton("Forget active toolchain", false);
         clear.setOnClickListener(v -> {
             toolchains.clearActiveToolchain();
-            showPage(1);
+            render();
             toast("Active toolchain cleared");
         });
         panel.addView(clear);
         panelEnd();
 
-        addSectionTitle("EXPECTED PACKAGE");
-        addCode("kix-toolchain/\n" +
-                "├── kix-toolchain.json\n" +
-                "└── bin/\n" +
-                "    └── kix-build");
-        addText("The build entrypoint must be an Android-compatible ARM32 executable or a /system/bin/sh script. A Linux desktop binary (x86/x64) will not run on an ARMv7 Android phone.", MUTED, 12, false);
-        addText("See docs/TOOLCHAIN_FORMAT.md for the manifest and command-line contract.", BLUE, 12, false);
+        addSectionTitle("REQUIRED COMPONENTS");
+        addCode("platforms/android-35/android.jar\n" +
+                "compiler/ecj.dex.jar\n" +
+                "compiler/d8.dex.jar\n" +
+                "bin/aapt2\n" +
+                "bin/zipalign\n" +
+                "bin/apksigner\n" +
+                "kix-toolchain.json");
+        addText("ECJ and D8 must be packaged as DEX-enabled JARs containing classes.dex. AAPT2, zipalign and apksigner must be built for Android ARMv7 (or be Android shell scripts that launch compatible child tools). Desktop Linux x86/x64 SDK binaries cannot run here.", MUTED, 11, false);
+        addText("Full package specification: docs/TOOLCHAIN_FORMAT.md", BLUE, 11, false);
     }
 
     private void renderBuild() {
-        addTitle("Build APK", "Build requests are sent to the imported on-device toolchain. The target ABI is fixed to armeabi-v7a.");
+        addTitle("Build APK", "Build Android applications locally on this device — no build server is used.");
         panelStart();
-        addLabel("BUILD TARGET", ACCENT, 10, true);
-        addText("Android  •  armeabi-v7a  •  32-bit ARM", TEXT, 16, true);
-        addText("Project: " + projects.getActiveProject().getName(), MUTED, 12, false);
+        addLabel("TARGET", ACCENT, 10, true);
+        addText("Android APK  •  armeabi-v7a  •  32-bit native libraries", TEXT, 15, true);
         ToolchainManager.ToolchainInfo info = toolchains.getActiveToolchain();
-        addText("Toolchain: " + (info == null ? "Not imported" : info.name), MUTED, 12, false);
+        addText("Project: " + projects.getActiveProject().getName(), MUTED, 11, false);
+        addText("Toolchain: " + (info == null ? "Not imported" : info.name), MUTED, 11, false);
         if (info != null) addText(info.status, info.ready ? ACCENT : RED, 11, false);
         Button debug = makeButton("Build Debug APK", true);
         debug.setOnClickListener(v -> startBuild("debug"));
@@ -232,43 +262,182 @@ public class MainActivity extends Activity {
         panel.addView(release);
         panelEnd();
 
+        panelStart();
+        addLabel("APK SIGNING", ACCENT, 10, true);
+        File key = signing.getKeystore();
+        addText(key == null ? "No signing keystore imported" : "Keystore: " + key.getName(),
+                key == null ? RED : ACCENT, 12, true);
+        Button importKey = makeButton("Import JKS / PKCS12 keystore", false);
+        importKey.setOnClickListener(v -> chooseKeystore());
+        panel.addView(importKey);
+
+        signingAlias = new EditText(this);
+        signingAlias.setSingleLine(true);
+        signingAlias.setText(signing.getAlias());
+        signingAlias.setHint("Key alias (for example: androiddebugkey)");
+        styleInput(signingAlias);
+        panel.addView(signingAlias, new LinearLayout.LayoutParams(-1, dp(48)));
+
+        storePassword = new EditText(this);
+        storePassword.setSingleLine(true);
+        storePassword.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        storePassword.setHint("Keystore password");
+        styleInput(storePassword);
+        panel.addView(storePassword, new LinearLayout.LayoutParams(-1, dp(48)));
+
+        keyPassword = new EditText(this);
+        keyPassword.setSingleLine(true);
+        keyPassword.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        keyPassword.setHint("Key password");
+        styleInput(keyPassword);
+        panel.addView(keyPassword, new LinearLayout.LayoutParams(-1, dp(48)));
+        panelEnd();
+
+        addSectionTitle("BUILD PIPELINE");
+        addCode("AAPT2 resources + manifest\n" +
+                "ECJ Java compilation\n" +
+                "D8 .class -> classes.dex\n" +
+                "APK assembly + assets + jniLibs\n" +
+                "zipalign -> apksigner -> verify");
         addSectionTitle("BUILD CONSOLE");
         buildLog = new TextView(this);
-        buildLog.setTextColor(0xffc7d4e8);
+        buildLog.setTextColor(TEXT);
         buildLog.setTextSize(11);
-        buildLog.setTypeface(Typeface.MONOSPACE);
+        buildLog.setTypeface(editorFont());
         buildLog.setPadding(dp(12), dp(12), dp(12), dp(12));
-        buildLog.setBackgroundColor(0xff070b14);
-        buildLog.setText("Ready. Import a compatible KIX toolchain to start a build.\n");
-        page.addView(buildLog, new LinearLayout.LayoutParams(-1, dp(190)));
-        addText("Important: ARMv7 is the requested output ABI. The imported build tools must also be executable on the ARMv7 Android host; these are separate compatibility checks.", MUTED, 11, false);
+        buildLog.setBackgroundColor(PANEL);
+        buildLog.setText("Ready. Import a complete offline toolchain and a signing keystore.\n");
+        page.addView(buildLog, new LinearLayout.LayoutParams(-1, dp(220)));
+        addText("For release distribution, use your own private keystore and keep a secure backup. Never share signing passwords.", MUTED, 11, false);
+    }
+
+    private void renderAppearance() {
+        addTitle("Appearance", "Personalize the KIX IDE workbench and code editor.");
+        panelStart();
+        addLabel("COLOR THEMES", ACCENT, 10, true);
+        AppearanceManager.Theme[] themes = appearance.getThemes();
+        for (int i = 0; i < themes.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            AppearanceManager.Theme left = themes[i];
+            Button a = makeSwatch(left, left.id.equals(appearance.getTheme().id));
+            a.setOnClickListener(v -> {
+                appearance.setTheme(left.id);
+                render();
+            });
+            row.addView(a, new LinearLayout.LayoutParams(0, dp(46), 1));
+            if (i + 1 < themes.length) {
+                AppearanceManager.Theme right = themes[i + 1];
+                Button b = makeSwatch(right, right.id.equals(appearance.getTheme().id));
+                b.setOnClickListener(v -> {
+                    appearance.setTheme(right.id);
+                    render();
+                });
+                row.addView(b, new LinearLayout.LayoutParams(0, dp(46), 1));
+            }
+            panel.addView(row);
+        }
+        panelEnd();
+
+        panelStart();
+        addLabel("FONT FAMILY", ACCENT, 10, true);
+        String[] fonts = appearance.getFonts();
+        for (String font : fonts) {
+            Button choice = makeButton((font.equals(appearance.getFont()) ? "✓  " : "") + font, font.equals(appearance.getFont()));
+            choice.setOnClickListener(v -> {
+                if ("Custom".equals(font)) chooseFont();
+                else {
+                    appearance.setFont(font);
+                    render();
+                }
+            });
+            panel.addView(choice);
+        }
+        addText("Custom font supports TTF and OTF files. The imported font is stored inside KIX IDE.", MUTED, 10, false);
+        panelEnd();
+
+        panelStart();
+        addLabel("EDITOR FONT SIZE", ACCENT, 10, true);
+        TextView size = new TextView(this);
+        size.setText(appearance.getFontSize() + " sp");
+        size.setTextColor(TEXT);
+        size.setTextSize(17);
+        size.setTypeface(uiFont(), Typeface.BOLD);
+        LinearLayout controls = new LinearLayout(this);
+        Button smaller = makeButton("A −", false);
+        smaller.setOnClickListener(v -> {
+            appearance.setFontSize(appearance.getFontSize() - 1);
+            render();
+        });
+        Button larger = makeButton("A +", true);
+        larger.setOnClickListener(v -> {
+            appearance.setFontSize(appearance.getFontSize() + 1);
+            render();
+        });
+        controls.addView(smaller, new LinearLayout.LayoutParams(0, dp(46), 1));
+        controls.addView(size, new LinearLayout.LayoutParams(0, dp(46), 1));
+        controls.addView(larger, new LinearLayout.LayoutParams(0, dp(46), 1));
+        controls.setGravity(Gravity.CENTER);
+        panel.addView(controls);
+        panelEnd();
+    }
+
+    private Button makeSwatch(AppearanceManager.Theme theme, boolean selected) {
+        Button button = makeButton((selected ? "✓  " : "") + theme.title, selected);
+        button.setTextColor(theme.text);
+        button.setBackgroundTintList(ColorStateList.valueOf(theme.panelAlt));
+        button.setTextSize(11);
+        return button;
     }
 
     private void startBuild(final String variant) {
-        if (buildRunning) { toast("A build is already running"); return; }
+        if (buildRunning) { toast("A build is already running."); return; }
         final ToolchainManager.ToolchainInfo info = toolchains.getActiveToolchain();
         if (info == null || !info.ready) {
-            toast(info == null ? "Import a compatible toolchain first" : info.status);
+            toast(info == null ? "Import the offline Android toolchain first." : info.status);
             selectedPage = 1;
             render();
             return;
         }
+        final File keystore = signing.getKeystore();
+        if (keystore == null) {
+            toast("Import a JKS or PKCS12 signing keystore first.");
+            return;
+        }
+        final String alias = signingAlias == null ? signing.getAlias() : signingAlias.getText().toString().trim();
+        final String storePass = storePassword == null ? "" : storePassword.getText().toString();
+        final String keyPass = keyPassword == null ? "" : keyPassword.getText().toString();
+        signing.setAlias(alias);
+        if (alias.length() == 0 || storePass.length() == 0 || keyPass.length() == 0) {
+            toast("Enter the signing alias and both passwords.");
+            return;
+        }
+
         buildRunning = true;
-        if (buildLog != null) buildLog.setText("$ kix-build --variant " + variant + " --abi armeabi-v7a\n");
+        if (buildLog != null) buildLog.setText("Starting offline " + variant + " build...\n");
         final File output = new File(getFilesDir(), "builds/" + projects.getActiveProject().getName() + "/" + variant);
         worker.execute(() -> {
             try {
-                int code = BuildRunner.run(projects.getActiveProject(), output, variant, info, line ->
-                        runOnUiThread(() -> appendBuildLog(line + "\n")));
+                OfflineAndroidBuildEngine engine = new OfflineAndroidBuildEngine(this,
+                        line -> runOnUiThread(() -> appendBuildLog(line + "\n")));
+                OfflineAndroidBuildEngine.SigningConfig config =
+                        new OfflineAndroidBuildEngine.SigningConfig(keystore, alias, storePass, keyPass);
+                OfflineAndroidBuildEngine.BuildResult result =
+                        engine.build(projects.getActiveProject(), output, variant, info, config);
                 runOnUiThread(() -> {
                     buildRunning = false;
-                    appendBuildLog("\nBuild process exited with code " + code + ".");
-                    if (code == 0) appendBuildLog("\nOutput directory: " + output.getAbsolutePath());
+                    appendBuildLog("\nBuild completed in " + (result.elapsedMillis / 1000.0) + " seconds.");
+                    appendBuildLog("\nSigned APK: " + result.apk.getAbsolutePath());
+                    if (storePassword != null) storePassword.setText("");
+                    if (keyPassword != null) keyPassword.setText("");
+                    toast("APK built and signed successfully.");
                 });
             } catch (Exception ex) {
                 runOnUiThread(() -> {
                     buildRunning = false;
                     appendBuildLog("\nBUILD FAILED: " + ex.getMessage());
+                    if (storePassword != null) storePassword.setText("");
+                    if (keyPassword != null) keyPassword.setText("");
+                    toast("Build failed: " + ex.getMessage());
                 });
             }
         });
@@ -287,8 +456,7 @@ public class MainActivity extends Activity {
 
     private void chooseToolchainFolder() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent, REQUEST_TOOLCHAIN_FOLDER);
     }
 
@@ -300,44 +468,101 @@ public class MainActivity extends Activity {
         startActivityForResult(intent, REQUEST_TOOLCHAIN_ZIP);
     }
 
+    private void chooseKeystore() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_KEYSTORE);
+    }
+
+    private void chooseFont() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_FONT);
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try {
             int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            getContentResolver().takePersistableUriPermission(uri, flags);
+            if ((flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
         } catch (SecurityException ignored) {
-            // The selected content is still copied immediately into app-private storage.
+            // Files are copied immediately into private storage.
         }
+
         if (requestCode == REQUEST_PROJECT) {
-            toast("Importing project…");
+            toast("Importing project...");
             worker.execute(() -> {
                 try {
                     projects.importProjectTree(uri);
-                    runOnUiThread(() -> { selectedPage = 0; render(); toast("Project imported"); });
+                    runOnUiThread(() -> { selectedPage = 0; render(); toast("Project imported."); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("Project import failed: " + ex.getMessage()));
                 }
             });
         } else if (requestCode == REQUEST_TOOLCHAIN_FOLDER) {
-            toast("Importing compiler folder…");
+            toast("Importing toolchain folder...");
             worker.execute(() -> {
                 try {
                     ToolchainManager.ToolchainInfo result = toolchains.importFolder(uri);
                     runOnUiThread(() -> { selectedPage = 1; render(); toast(result.status); });
                 } catch (Exception ex) {
-                    runOnUiThread(() -> toast("Compiler import failed: " + ex.getMessage()));
+                    runOnUiThread(() -> toast("Toolchain import failed: " + ex.getMessage()));
                 }
             });
         } else if (requestCode == REQUEST_TOOLCHAIN_ZIP) {
-            toast("Extracting compiler ZIP…");
+            toast("Extracting toolchain ZIP...");
             worker.execute(() -> {
                 try {
                     ToolchainManager.ToolchainInfo result = toolchains.importZip(uri);
                     runOnUiThread(() -> { selectedPage = 1; render(); toast(result.status); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("ZIP import failed: " + ex.getMessage()));
+                }
+            });
+        } else if (requestCode == REQUEST_KEYSTORE) {
+            worker.execute(() -> {
+                try {
+                    File file = signing.importKeystore(uri);
+                    runOnUiThread(() -> { selectedPage = 2; render(); toast("Signing keystore imported: " + file.getName()); });
+                } catch (Exception ex) {
+                    runOnUiThread(() -> toast("Keystore import failed: " + ex.getMessage()));
+                }
+            });
+        } else if (requestCode == REQUEST_FONT) {
+            worker.execute(() -> {
+                try {
+                    File folder = new File(getFilesDir(), "fonts");
+                    if (!folder.exists() && !folder.mkdirs()) throw new IOException("Cannot create font storage.");
+                    File target = new File(folder, "kix-custom.ttf");
+                    File temporary = new File(folder, "font.tmp");
+                    try (InputStream in = getContentResolver().openInputStream(uri)) {
+                        if (in == null) throw new IOException("Cannot read font file.");
+                        try (FileOutputStream out = new FileOutputStream(temporary)) {
+                            byte[] buffer = new byte[8192];
+                            long total = 0;
+                            int read;
+                            while ((read = in.read(buffer)) != -1) {
+                                total += read;
+                                if (total > 20L * 1024L * 1024L) throw new IOException("Font exceeds 20 MB.");
+                                out.write(buffer, 0, read);
+                            }
+                        }
+                    }
+                    if (target.exists() && !target.delete()) throw new IOException("Cannot replace existing font.");
+                    if (!temporary.renameTo(target)) throw new IOException("Cannot save custom font.");
+                    Typeface.createFromFile(target);
+                    appearance.setFont("Custom");
+                    runOnUiThread(() -> { selectedPage = 3; render(); toast("Custom font imported."); });
+                } catch (Exception ex) {
+                    runOnUiThread(() -> toast("Font import failed: " + ex.getMessage()));
                 }
             });
         }
@@ -348,8 +573,8 @@ public class MainActivity extends Activity {
             EditText editor = new EditText(this);
             editor.setText(projects.readText(file));
             editor.setTextColor(TEXT);
-            editor.setTextSize(13);
-            editor.setTypeface(Typeface.MONOSPACE);
+            editor.setTextSize(appearance.getFontSize());
+            editor.setTypeface(editorFont());
             editor.setGravity(Gravity.TOP | Gravity.START);
             editor.setMinLines(12);
             editor.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -372,12 +597,13 @@ public class MainActivity extends Activity {
         heading.setText(title);
         heading.setTextColor(TEXT);
         heading.setTextSize(23);
-        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setTypeface(uiFont(), Typeface.BOLD);
         page.addView(heading);
         TextView sub = new TextView(this);
         sub.setText(subtitle);
         sub.setTextColor(MUTED);
         sub.setTextSize(12);
+        sub.setTypeface(uiFont());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(5);
         params.bottomMargin = dp(17);
@@ -387,14 +613,13 @@ public class MainActivity extends Activity {
     private void panelStart() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+        box.setPadding(dp(13), dp(13), dp(13), dp(13));
         box.setBackgroundColor(PANEL);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.bottomMargin = dp(16);
+        params.bottomMargin = dp(15);
         page.addView(box, params);
         panel = box;
     }
-    private LinearLayout panel;
 
     private void panelEnd() { panel = null; }
 
@@ -407,7 +632,7 @@ public class MainActivity extends Activity {
         view.setText(value);
         view.setTextColor(color);
         view.setTextSize(size);
-        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setTypeface(uiFont(), bold ? Typeface.BOLD : Typeface.NORMAL);
         LinearLayout target = panel == null ? page : panel;
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(7);
@@ -419,11 +644,11 @@ public class MainActivity extends Activity {
         view.setText(value);
         view.setTextColor(color);
         view.setTextSize(size);
-        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setTypeface(uiFont(), bold ? Typeface.BOLD : Typeface.NORMAL);
         view.setTextIsSelectable(true);
         LinearLayout target = panel == null ? page : panel;
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.bottomMargin = dp(9);
+        params.bottomMargin = dp(8);
         target.addView(view, params);
     }
 
@@ -431,24 +656,35 @@ public class MainActivity extends Activity {
         TextView view = new TextView(this);
         view.setText(value);
         view.setTextColor(ACCENT);
-        view.setTextSize(12);
+        view.setTextSize(11);
         view.setTypeface(Typeface.MONOSPACE);
         view.setPadding(dp(12), dp(12), dp(12), dp(12));
-        view.setBackgroundColor(0xff070b14);
-        page.addView(view, new LinearLayout.LayoutParams(-1, -2));
+        view.setBackgroundColor(BG);
+        LinearLayout target = panel == null ? page : panel;
+        target.addView(view, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private Button makeButton(String value, boolean primary) {
         Button button = new Button(this);
         button.setText(value);
         button.setAllCaps(false);
-        button.setTextSize(12);
+        button.setTextSize(11);
+        button.setTypeface(uiFont(), Typeface.BOLD);
         button.setTextColor(primary ? BG : TEXT);
         button.setBackgroundTintList(ColorStateList.valueOf(primary ? ACCENT : PANEL_ALT));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(46));
-        params.topMargin = dp(7);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(44));
+        params.topMargin = dp(6);
         button.setLayoutParams(params);
         return button;
+    }
+
+    private void styleInput(EditText input) {
+        input.setTextColor(TEXT);
+        input.setHintTextColor(MUTED);
+        input.setTextSize(appearance.getFontSize() - 1);
+        input.setTypeface(uiFont());
+        input.setPadding(dp(10), dp(7), dp(10), dp(7));
+        input.setBackgroundTintList(ColorStateList.valueOf(ACCENT));
     }
 
     private static String extension(String name) {
@@ -456,7 +692,9 @@ public class MainActivity extends Activity {
         return dot < 0 ? "FILE" : name.substring(dot + 1).toUpperCase();
     }
 
-    private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
 
     private void toast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
