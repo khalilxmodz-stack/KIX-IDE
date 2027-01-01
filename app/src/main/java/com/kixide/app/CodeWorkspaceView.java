@@ -328,15 +328,15 @@ final class CodeWorkspaceView extends FrameLayout {
         if (changeBefore != 0 || changeCount != 1 || changeStart < 0
                 || changeStart >= editable.length()) return;
         char typed = editable.charAt(changeStart);
-        if (typed == '\\n') {
+        if (typed == '\n') {
             int cursor = code.getSelectionStart();
             if (cursor < 1 || cursor > editable.length()) return;
-            int lineStart = editable.toString().lastIndexOf('\\n', Math.max(0, cursor - 2)) + 1;
+            int lineStart = editable.toString().lastIndexOf('\n', Math.max(0, cursor - 2)) + 1;
             String previousLine = editable.subSequence(lineStart, Math.max(lineStart, cursor - 1)).toString();
             StringBuilder indent = new StringBuilder();
             for (int i = 0; i < previousLine.length(); i++) {
                 char c = previousLine.charAt(i);
-                if (c == ' ' || c == '\\t') indent.append(c);
+                if (c == ' ' || c == '\t') indent.append(c);
                 else break;
             }
             String trimmed = previousLine.trim();
@@ -349,10 +349,10 @@ final class CodeWorkspaceView extends FrameLayout {
                     || editable.charAt(cursor) == ')');
             applyingEdit = true;
             if (betweenBraces) {
-                editable.insert(cursor, nextIndent + "\\n" + baseIndent);
+                editable.insert(cursor, nextIndent + "\n" + baseIndent);
                 code.setSelection(cursor + nextIndent.length());
             } else if (nextIndent.length() > 0) {
-                editable.insert(cursor, nextIndent);
+                editable.insert(cursor, nextIndent + "\n" + baseIndent);
                 code.setSelection(cursor + nextIndent.length());
             }
             applyingEdit = false;
@@ -375,7 +375,7 @@ final class CodeWorkspaceView extends FrameLayout {
             case '[': return ']';
             case '{': return '}';
             case '"': return '"';
-            case '\\'': return '\\'';
+            case '\'': return '\'';
             case 96: return 96;
             default: return 0;
         }
