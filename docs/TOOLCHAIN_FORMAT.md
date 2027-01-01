@@ -105,7 +105,7 @@ This is a native first-stage builder, not a Gradle interpreter: Gradle scripts a
 
 ## Signing keys
 
-Import a JKS or PKCS12 key from the Build page, then enter its alias, keystore password and key password. Passwords are held in memory only for the build and char buffers are cleared after signing. The keystore itself is copied into KIX private app storage.
+Debug builds use the development-only KIX debug keystore bundled in the app. Its alias and password are public by design and must never be used for release distribution. For Release builds, import a JKS or PKCS12 key from the Build page, then enter its alias, keystore password and key password. Passwords are held in memory only for the build and char buffers are cleared after signing. The user's release keystore is copied into KIX private app storage.
 
 For release distribution, use your own private key and keep a secure backup. A development/debug key is not suitable as a long-term release identity. Never share your keystore or passwords.
 
