@@ -430,7 +430,7 @@ final class OfflineAndroidBuildEngine {
         Matcher root = Pattern.compile("<manifest\\b").matcher(xml);
         if (!root.find()) throw new IOException("AndroidManifest.xml has no <manifest> root element.");
         int insertAt = root.end();
-        String updated = xml.substring(0, insertAt) + " package=\\"" + packageName + "\\"" + xml.substring(insertAt);
+        String updated = xml.substring(0, insertAt) + " package=\"" + packageName + "\"" + xml.substring(insertAt);
         File generatedManifest = new File(work, "AndroidManifest.xml");
         try (FileOutputStream out = new FileOutputStream(generatedManifest)) {
             out.write(updated.getBytes(StandardCharsets.UTF_8));
