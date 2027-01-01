@@ -19,8 +19,12 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.HashMap;
+import java.security.Key;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.JarEntry;
@@ -143,28 +147,9 @@ final class OfflineAndroidBuildEngine {
             mkdir(outputDirectory);
             File finalApk = new File(outputDirectory, project.getName() + "-" + variant + ".apk");
             if (finalApk.exists() && !finalApk.delete()) throw new IOException("Cannot replace previous APK.");
-            log("Signing APK...");
-            Map<String, String> signingEnvironment = new HashMap<>();
-            signingEnvironment.put("KIX_KS_PASS", signing.storePassword);
-            signingEnvironment.put("KIX_KEY_PASS", signing.keyPassword);
-            runCommand(new String[] {
-                    toolchain.apksigner.getAbsolutePath(), "sign",
-                    "--ks", signing.keystore.getAbsolutePath(),
-                    "--ks-key-alias", signing.alias,
-                    "--ks-pass", "env:KIX_KS_PASS",
-                    "--key-pass", "env:KIX_KEY_PASS",
-                    "--v1-signing-enabled", "true",
-                    "--v2-signing-enabled", "true",
-                    "--out", finalApk.getAbsolutePath(),
-                    alignedApk.getAbsolutePath()
-            }, project, tmp, "apksigner", signingEnvironment);
-
-            log("Verifying APK signature...");
-            runCommand(new String[] {
-                    toolchain.apksigner.getAbsolutePath(), "verify",
-                    "--verbose", finalApk.getAbsolutePath()
-            }, project, tmp, "apksigner verify");
-
+            log("Signing APK with the imported apksig library...");
+            signAndVerify(toolchain, alignedApk, finalApk, signing, minSdk, tmp);
+            log("APK signature verified.");
             verifyApk(finalApk);
             log("BUILD SUCCESSFUL");
             log("APK: " + finalApk.getAbsolutePath());
@@ -396,6 +381,96 @@ final class OfflineAndroidBuildEngine {
         if (exit != 0) {
             throw new IOException(label + " exited with code " + exit
                     + (output.length() == 0 ? "." : ":\n" + output));
+        }
+    }
+
+    private void signAndVerify(ToolchainManager.ToolchainInfo toolchain, File inputApk,
+                               File outputApk, SigningConfig config, int minSdk, File optimized)
+            throws Exception {
+        File optimizedDex = new File(optimized, "apksig");
+        mkdir(optimizedDex);
+        DexClassLoader loader = new DexClassLoader(
+                toolchain.apksigDexJar.getAbsolutePath(), optimizedDex.getAbsolutePath(),
+                null, context.getClassLoader());
+
+        char[] storePassword = config.storePassword.toCharArray();
+        char[] keyPassword = config.keyPassword.toCharArray();
+        KeyStore keyStore = null;
+        Exception loadFailure = null;
+        try {
+            String[] types = new String[] {"PKCS12", "JKS"};
+            for (String type : types) {
+                try {
+                    KeyStore candidate = KeyStore.getInstance(type);
+                    try (FileInputStream in = new FileInputStream(config.keystore)) {
+                        candidate.load(in, storePassword);
+                    }
+                    keyStore = candidate;
+                    break;
+                } catch (Exception ex) {
+                    loadFailure = ex;
+                }
+            }
+            if (keyStore == null) {
+                throw new IOException("Could not open signing keystore as PKCS12 or JKS.",
+                        loadFailure);
+            }
+
+            Key key = keyStore.getKey(config.alias, keyPassword);
+            if (!(key instanceof PrivateKey)) {
+                throw new IOException("The selected keystore alias does not contain a private key.");
+            }
+            Certificate[] chain = keyStore.getCertificateChain(config.alias);
+            if (chain == null || chain.length == 0) {
+                Certificate certificate = keyStore.getCertificate(config.alias);
+                if (certificate == null) throw new IOException("No signing certificate found for alias " + config.alias + ".");
+                chain = new Certificate[] { certificate };
+            }
+            List<X509Certificate> certificates = new ArrayList<>();
+            for (Certificate certificate : chain) {
+                if (!(certificate instanceof X509Certificate)) {
+                    throw new IOException("Signing certificate is not X.509.");
+                }
+                certificates.add((X509Certificate) certificate);
+            }
+
+            Class<?> signerConfigBuilderClass =
+                    Class.forName("com.android.apksig.ApkSigner$SignerConfig$Builder", true, loader);
+            Object signerConfigBuilder = signerConfigBuilderClass
+                    .getConstructor(String.class, PrivateKey.class, List.class)
+                    .newInstance(config.alias, (PrivateKey) key, certificates);
+            Object signerConfig = signerConfigBuilderClass.getMethod("build").invoke(signerConfigBuilder);
+
+            Class<?> signerBuilderClass = Class.forName("com.android.apksig.ApkSigner$Builder", true, loader);
+            Object signerBuilder = signerBuilderClass.getConstructor(List.class)
+                    .newInstance(Collections.singletonList(signerConfig));
+            signerBuilderClass.getMethod("setInputApk", File.class).invoke(signerBuilder, inputApk);
+            signerBuilderClass.getMethod("setOutputApk", File.class).invoke(signerBuilder, outputApk);
+            signerBuilderClass.getMethod("setMinSdkVersion", int.class).invoke(signerBuilder, minSdk);
+            signerBuilderClass.getMethod("setV1SigningEnabled", boolean.class).invoke(signerBuilder, true);
+            signerBuilderClass.getMethod("setV2SigningEnabled", boolean.class).invoke(signerBuilder, true);
+            Object signer = signerBuilderClass.getMethod("build").invoke(signerBuilder);
+            signer.getClass().getMethod("sign").invoke(signer);
+
+            Class<?> verifierBuilderClass = Class.forName("com.android.apksig.ApkVerifier$Builder", true, loader);
+            Object verifierBuilder = verifierBuilderClass.getConstructor(File.class).newInstance(outputApk);
+            Object verifier = verifierBuilderClass.getMethod("build").invoke(verifierBuilder);
+            Object verification = verifier.getClass().getMethod("verify").invoke(verifier);
+            Object verified = verification.getClass().getMethod("isVerified").invoke(verification);
+            if (!(verified instanceof Boolean) || !((Boolean) verified)) {
+                String details = "";
+                try {
+                    Object errors = verification.getClass().getMethod("getErrors").invoke(verification);
+                    details = String.valueOf(errors);
+                } catch (Exception ignored) {}
+                throw new IOException("APK signature verification failed: " + details);
+            }
+        } catch (java.lang.reflect.InvocationTargetException ex) {
+            Throwable cause = ex.getCause();
+            throw new IOException("apksig failed: " + (cause == null ? ex.getMessage() : cause.toString()), cause);
+        } finally {
+            Arrays.fill(storePassword, '\\0');
+            Arrays.fill(keyPassword, '\\0');
         }
     }
 
