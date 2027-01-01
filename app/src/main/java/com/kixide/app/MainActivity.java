@@ -432,7 +432,8 @@ public class MainActivity extends Activity {
         }
 
         buildRunning = true;
-        if (buildLog != null) buildLog.setText("Starting offline " + variant + " build...\n");
+        lastBuildLogText = "Starting offline " + variant + " build...\n";
+        if (buildLog != null) buildLog.setText(lastBuildLogText);
         final File output = new File(getFilesDir(), "builds/" + projects.getActiveProject().getName() + "/" + variant);
         worker.execute(() -> {
             try {
@@ -446,9 +447,13 @@ public class MainActivity extends Activity {
                     buildRunning = false;
                     appendBuildLog("\nBuild completed in " + (result.elapsedMillis / 1000.0) + " seconds.");
                     appendBuildLog("\nSigned APK: " + result.apk.getAbsolutePath());
+                    lastBuiltApk = result.apk;
+                    getSharedPreferences("kix_builds", MODE_PRIVATE).edit()
+                            .putString("last_apk_path", result.apk.getAbsolutePath()).apply();
                     if (storePassword != null) storePassword.setText("");
                     if (keyPassword != null) keyPassword.setText("");
                     toast("APK built and signed successfully.");
+                    if (selectedPage == 2) render();
                 });
             } catch (Exception ex) {
                 runOnUiThread(() -> {
