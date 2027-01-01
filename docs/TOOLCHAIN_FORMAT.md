@@ -72,6 +72,15 @@ Official Android SDK Build Tools downloaded for desktop Linux x86-64 are not And
 - KIX loads apksig with DexClassLoader and calls ApkSigner.Builder to sign, then ApkVerifier to verify the result.
 - Signing takes place in the application process. Keystore passwords are not placed in command-line arguments or saved in preferences.
 
+
+## VS-style code editor
+
+The Code page opens by default. The editor keeps multiple source files in tabs, marks unsaved changes, supports saving and closing tabs, and shows line numbers, current line/column and file type. Syntax coloring is available for common Java, Kotlin, C/C++, JavaScript/TypeScript, Python, XML/HTML, JSON, CSS and SQL files.
+
+Swipe from the left edge of the editor or tap the menu icon to open the project tree. The explorer supports expanding folders, selecting the destination folder, and creating files or folders. The editor also provides find-in-file, automatic indentation on Enter, and automatic closing pairs for braces, brackets and quotes. Files are stored in the active KIX project workspace.
+
+This is a lightweight Android-native editor, not the full desktop Visual Studio editor engine: code completion, language servers, diagnostics, debugger integration, refactoring and Git integration remain future work.
+
 ## Build pipeline implemented in KIX
 
 1. Find the application module and AndroidManifest.xml.
