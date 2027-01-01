@@ -35,6 +35,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * A compact VS-style offline source workspace with tabs, syntax colors and a slide-out explorer.
@@ -44,11 +46,15 @@ import java.util.Set;
 final class CodeWorkspaceView extends FrameLayout {
     interface Listener {
         void onBuildRequested();
+        void onNativeBuildRequested();
         void onExplorerRequested();
     }
 
     private final ProjectManager projects;
     private final AppearanceManager appearance;
+    private final ToolchainManager toolchains;
+    private final JavaDiagnosticsEngine diagnosticsEngine;
+    private final ExecutorService diagnosticsWorker = Executors.newSingleThreadExecutor();
     private final Listener listener;
     private AppearanceManager.Theme theme;
 
@@ -77,7 +83,10 @@ final class CodeWorkspaceView extends FrameLayout {
     private boolean restoringHistory;
     private ListPopupWindow completionPopup;
     private final List<BackgroundColorSpan> bracketSpans = new ArrayList<>();
-    private List<CodeIntelligence.Diagnostic> javaDiagnostics = new ArrayList<>();
+    private List<JavaDiagnosticsEngine.Diagnostic> javaDiagnostics = new ArrayList<>();
+    private String diagnosticsSummary = "Not analyzed";
+    private boolean diagnosticsRunning;
+    private int diagnosticsGeneration;
     private final Runnable completionTask = new Runnable() {
         @Override public void run() { showCompletionSuggestions(); }
     };
@@ -104,10 +113,12 @@ final class CodeWorkspaceView extends FrameLayout {
         }
     };
 
-    CodeWorkspaceView(Context context, ProjectManager projects, AppearanceManager appearance,
-                      AppearanceManager.Theme theme, Listener listener) {
+    CodeWorkspaceView(Context context, ProjectManager projects, ToolchainManager toolchains,
+                      AppearanceManager appearance, AppearanceManager.Theme theme, Listener listener) {
         super(context);
         this.projects = projects;
+        this.toolchains = toolchains;
+        this.diagnosticsEngine = new JavaDiagnosticsEngine(context);
         this.appearance = appearance;
         this.theme = theme;
         this.listener = listener;
@@ -253,6 +264,10 @@ final class CodeWorkspaceView extends FrameLayout {
         addEditorAction(actionsRow, "Go to", this::showGoToLineDialog);
         addEditorAction(actionsRow, "Terminal", () -> ProjectTerminal.show(getContext(), projects.getActiveProject(), theme));
         addEditorAction(actionsRow, "Problems", this::showDiagnostics);
+        addEditorAction(actionsRow, "C/C++ Build", () -> {
+            cacheActiveBuffer();
+            if (listener != null) listener.onNativeBuildRequested();
+        });
         actionsScroll.addView(actionsRow, new HorizontalScrollView.LayoutParams(-2, -1));
         base.addView(actionsScroll, new LinearLayout.LayoutParams(-1, dp(36)));
 
@@ -352,7 +367,10 @@ final class CodeWorkspaceView extends FrameLayout {
                     handler.removeCallbacks(diagnosticsTask);
                     handler.postDelayed(diagnosticsTask, 650);
                 } else {
+                    diagnosticsGeneration++;
                     javaDiagnostics.clear();
+                    diagnosticsSummary = "Open a Java file to analyze.";
+                    diagnosticsRunning = false;
                 }
                 updateMatchingBrackets();
             }
@@ -447,8 +465,14 @@ final class CodeWorkspaceView extends FrameLayout {
         bindingText = false;
         SyntaxHighlighter.apply(code.getText(), activeFile == null ? "" : activeFile.getName(), theme);
         resetHistory(code.getText().toString());
-        javaDiagnostics = activeFile != null && isJavaFile(activeFile)
-                ? CodeIntelligence.javaDiagnostics(code.getText().toString()) : new ArrayList<>();
+        diagnosticsGeneration++;
+        javaDiagnostics.clear();
+        diagnosticsSummary = isJavaFile(activeFile) ? "Waiting for Java analysis..." : "No Java source selected.";
+        diagnosticsRunning = false;
+        if (isJavaFile(activeFile)) {
+            handler.removeCallbacks(diagnosticsTask);
+            handler.postDelayed(diagnosticsTask, 250);
+        }
         updateMatchingBrackets();
         updateLineNumbers();
         updateEditorHeader();
@@ -500,7 +524,8 @@ final class CodeWorkspaceView extends FrameLayout {
         String language = activeFile == null ? "TEXT" : extension(activeFile.getName()).toUpperCase();
         status.setText("Ln " + line + ", Col " + column + "     " + language + "     UTF-8"
                 + (activeFile != null && dirtyFiles.contains(key(activeFile)) ? "     Modified" : "")
-                + (activeFile != null && isJavaFile(activeFile) ? "     Problems: " + javaDiagnostics.size() : ""));
+                + (activeFile != null && isJavaFile(activeFile)
+                ? "     " + (diagnosticsRunning ? "Analyzing Java..." : "Problems: " + javaDiagnostics.size()) : ""));
     }
 
     private void setStatus(String text) {
@@ -869,7 +894,7 @@ final class CodeWorkspaceView extends FrameLayout {
         updateTabs();
         updateCaretStatus();
         updateMatchingBrackets();
-        if (isJavaFile(activeFile)) refreshJavaDiagnostics();
+        if (isJavaFile(activeFile)) { handler.removeCallbacks(diagnosticsTask); handler.postDelayed(diagnosticsTask, 250); }
     }
 
     private void showCompletionSuggestions() {
@@ -940,34 +965,78 @@ final class CodeWorkspaceView extends FrameLayout {
 
     private void refreshJavaDiagnostics() {
         if (activeFile == null || !isJavaFile(activeFile) || code == null) {
+            diagnosticsGeneration++;
+            diagnosticsRunning = false;
             javaDiagnostics.clear();
+            diagnosticsSummary = "Open a Java file to analyze.";
             updateCaretStatus();
             return;
         }
-        javaDiagnostics = CodeIntelligence.javaDiagnostics(code.getText().toString());
+        final File file = activeFile;
+        final String source = code.getText().toString();
+        final int generation = ++diagnosticsGeneration;
+        diagnosticsRunning = true;
+        diagnosticsSummary = "ECJ is compiling the project...";
         updateCaretStatus();
+        diagnosticsWorker.execute(() -> {
+            JavaDiagnosticsEngine.Result result = diagnosticsEngine.analyze(
+                    projects.getActiveProject(), file, source,
+                    toolchains == null ? null : toolchains.getActiveToolchain());
+            final List<JavaDiagnosticsEngine.Diagnostic> issues = new ArrayList<>(result.diagnostics);
+            final String summary = result.summary;
+            final boolean available = result.available;
+            getHandler().post(() -> {
+                if (generation != diagnosticsGeneration || activeFile == null
+                        || !activeFile.equals(file) || code == null
+                        || !source.equals(code.getText().toString())) return;
+                diagnosticsRunning = false;
+                javaDiagnostics = issues;
+                diagnosticsSummary = available ? summary
+                        : summary + "\nUsing structural fallback; full Java compiler diagnostics are unavailable.";
+                updateCaretStatus();
+            });
+        });
     }
+
+    private android.os.Handler getHandler() { return handler; }
 
     private void showDiagnostics() {
         if (activeFile == null || !isJavaFile(activeFile)) {
-            toast("Quick diagnostics currently support Java files.");
+            toast("Open a Java source file to see compiler diagnostics.");
             return;
         }
-        refreshJavaDiagnostics();
+        if (diagnosticsRunning) {
+            toast("Java compiler is analyzing the project. Open Problems again when it finishes.");
+            return;
+        }
+        if ("Not analyzed".equals(diagnosticsSummary)
+                || "Waiting for Java analysis...".equals(diagnosticsSummary)) {
+            refreshJavaDiagnostics();
+            toast("Java compiler analysis started.");
+            return;
+        }
         if (javaDiagnostics.isEmpty()) {
-            new AlertDialog.Builder(getContext()).setTitle("Java diagnostics")
-                    .setMessage("No structural errors found.\n\nThis offline check validates strings, comments and matching delimiters. It is not a full Java type checker.")
+            new AlertDialog.Builder(getContext()).setTitle("Java Diagnostics")
+                    .setMessage(diagnosticsSummary + "\n\nAnalysis uses Eclipse ECJ with the imported Android SDK and app/libs JAR files. When ECJ is unavailable, KIX falls back to structural checks.")
                     .setPositiveButton("OK", null).show();
             return;
         }
         String[] items = new String[javaDiagnostics.size()];
         for (int i = 0; i < javaDiagnostics.size(); i++) {
-            CodeIntelligence.Diagnostic issue = javaDiagnostics.get(i);
-            items[i] = "Line " + issue.line + ", Col " + issue.column + "  —  " + issue.message;
+            JavaDiagnosticsEngine.Diagnostic issue = javaDiagnostics.get(i);
+            items[i] = (issue.severity.equals("ERROR") ? "✖ " : "⚠ ")
+                    + issue.displayFile + ":" + issue.line + ":" + issue.column
+                    + "  " + issue.message;
         }
-        new AlertDialog.Builder(getContext()).setTitle("Java diagnostics (" + items.length + ")")
-                .setItems(items, (dialog, which) -> goToLine(javaDiagnostics.get(which).line,
-                        javaDiagnostics.get(which).column))
+        new AlertDialog.Builder(getContext())
+                .setTitle("Java Problems (" + javaDiagnostics.size() + ")")
+                .setItems(items, (dialog, which) -> {
+                    JavaDiagnosticsEngine.Diagnostic issue = javaDiagnostics.get(which);
+                    if (issue.file != null && !issue.file.equals(activeFile)) {
+                        openFile(issue.file, false);
+                    }
+                    goToLine(issue.line, issue.column);
+                })
                 .setPositiveButton("Close", null).show();
     }
 
@@ -1077,6 +1146,17 @@ final class CodeWorkspaceView extends FrameLayout {
         code.setSelection(found, found + term.length());
         updateCaretStatus();
         return true;
+    }
+
+
+    @Override protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        handler.removeCallbacks(completionTask);
+        handler.removeCallbacks(diagnosticsTask);
+        handler.removeCallbacks(highlightTask);
+        dismissCompletion();
+        diagnosticsGeneration++;
+        diagnosticsWorker.shutdownNow();
     }
 
     private static final class EditorSnapshot {
