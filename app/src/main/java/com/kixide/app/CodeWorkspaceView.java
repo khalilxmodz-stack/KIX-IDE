@@ -437,6 +437,10 @@ final class CodeWorkspaceView extends FrameLayout {
 
     private void bindEditorText(String value) {
         if (code == null) return;
+        handler.removeCallbacks(completionTask);
+        handler.removeCallbacks(diagnosticsTask);
+        dismissCompletion();
+        bracketSpans.clear();
         bindingText = true;
         code.setText(value == null ? "" : value);
         code.setSelection(code.length());
