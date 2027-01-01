@@ -8,9 +8,9 @@ A Java-first mobile Integrated Development Environment inspired by AIDE, with a 
 - Compiler Manager for importing a complete offline Android toolchain from a folder or ZIP. The selected toolchain is remembered across launches.
 - Local Android APK pipeline: AAPT2 resource compile/link, ECJ Java compilation, D8 dexing, APK assembly, zipalign, in-process apksig signing and verification.
 - APK export to user-selected shared storage.
-- 12 saved color themes: Midnight, AMOLED Black, Dracula, Nord, Monokai, Solarized Dark, Ocean, Forest, Light, Rose, Coffee and Terminal Green.
-- Font presets for Default, Sans, Sans Light, Sans Condensed, Serif, Monospace, Casual and Cursive, plus imported custom TTF/OTF fonts.
-- Adjustable editor font size.
+- 18 saved color themes, including Midnight, AMOLED Black, Dracula, Nord, Monokai, Solarized Dark/Light, Ocean, Forest, GitHub Dark/Light, One Dark, Tokyo Night, Night Owl, Rose, Coffee and Terminal Green.
+- Separate workbench and code-editor font pickers with system families such as Roboto, Sans, Serif, Monospace, Rounded, Casual and Cursive, plus imported custom TTF/OTF fonts.
+- Adjustable editor font size from 10 to 28 sp.
 
 ## Build KIX IDE itself
 
