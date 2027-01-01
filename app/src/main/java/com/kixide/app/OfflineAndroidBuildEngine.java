@@ -111,17 +111,16 @@ final class OfflineAndroidBuildEngine {
             log("Compile SDK: " + toolchain.compileSdk + " | minSdk: " + minSdk + " | targetSdk: " + targetSdk);
 
             File resourceApk = new File(work, "resources.ap_");
-            compileAndLinkResources(toolchain, manifest, resRoot, generated, resourceApk, minSdk, targetSdk, work);
+            compileAndLinkResources(toolchain, app, manifest, resRoot, generated, resourceApk, minSdk, targetSdk, work);
 
             List<File> javaSources = new ArrayList<>();
             collectFiles(javaRoot, ".java", javaSources);
             collectFiles(generated, ".java", javaSources);
-            if (!javaSources.isEmpty()) {
-                log("Compiling " + javaSources.size() + " Java source file(s) with Eclipse Compiler (ECJ)...");
-                compileJava(toolchain, javaSources, classes, libsRoot, tmp);
-            } else {
-                log("No Java source files found. Continuing with resource-only APK.");
+            if (javaSources.isEmpty()) {
+                throw new IOException("No Java source files found. Add source files under app/src/main/java.");
             }
+            log("Compiling " + javaSources.size() + " Java source file(s) with Eclipse Compiler (ECJ)...");
+            compileJava(toolchain, javaSources, classes, libsRoot, tmp);
 
             File classesJar = new File(work, "classes.jar");
             jarDirectory(classes, classesJar);
@@ -139,7 +138,8 @@ final class OfflineAndroidBuildEngine {
                     unsignedApk.getAbsolutePath(), alignedApk.getAbsolutePath()
             }, project, tmp, "zipalign");
 
-            File finalApk = new File(outputDirectory, project.getName() + "-" + variant + "-unsigned.apk");
+            mkdir(outputDirectory);
+            File finalApk = new File(outputDirectory, project.getName() + "-" + variant + ".apk");
             if (finalApk.exists() && !finalApk.delete()) throw new IOException("Cannot replace previous APK.");
             log("Signing APK...");
             runCommand(new String[] {
@@ -169,9 +169,10 @@ final class OfflineAndroidBuildEngine {
         }
     }
 
-    private void compileAndLinkResources(ToolchainManager.ToolchainInfo toolchain, File manifest,
+    private void compileAndLinkResources(ToolchainManager.ToolchainInfo toolchain, File app, File manifest,
                                          File resRoot, File generated, File resourceApk,
                                          int minSdk, int targetSdk, File work) throws Exception {
+        File effectiveManifest = ensureManifestPackage(manifest, app, work);
         File compiledResources = new File(work, "compiled-resources.zip");
         List<String> args = new ArrayList<>();
         args.add(toolchain.aapt2.getAbsolutePath());
@@ -193,7 +194,7 @@ final class OfflineAndroidBuildEngine {
         link.add("-o");
         link.add(resourceApk.getAbsolutePath());
         link.add("--manifest");
-        link.add(manifest.getAbsolutePath());
+        link.add(effectiveManifest.getAbsolutePath());
         link.add("-I");
         link.add(toolchain.androidJar.getAbsolutePath());
         link.add("--java");
@@ -208,7 +209,7 @@ final class OfflineAndroidBuildEngine {
             link.add(compiledResources.getAbsolutePath());
         }
         log("Linking Android manifest and resources...");
-        runCommand(link.toArray(new String[0]), manifest.getParentFile(), work, "aapt2 link");
+        runCommand(link.toArray(new String[0]), effectiveManifest.getParentFile(), work, "aapt2 link");
         if (!resourceApk.isFile() || resourceApk.length() == 0) {
             throw new IOException("AAPT2 did not create resources.ap_.");
         }
@@ -301,7 +302,9 @@ final class OfflineAndroidBuildEngine {
             copyZipEntries(resourcesApk, zip);
             List<File> dexFiles = new ArrayList<>();
             collectFiles(dexDirectory, ".dex", dexFiles);
-            Collections.sort(dexFiles, Comparator.comparing(File::getName));
+            Collections.sort(dexFiles, new Comparator<File>() {
+            @Override public int compare(File a, File b) { return a.getName().compareTo(b.getName()); }
+        });
             if (dexFiles.isEmpty()) throw new IOException("D8 produced no DEX files.");
             for (File dex : dexFiles) addFile(zip, dex, dex.getName());
 
@@ -402,6 +405,38 @@ final class OfflineAndroidBuildEngine {
             throw new IOException("Final APK is not a valid ZIP archive: " + ex.getMessage(), ex);
         }
         if (!manifest) throw new IOException("Final APK is missing AndroidManifest.xml.");
+    }
+
+    private File ensureManifestPackage(File manifest, File app, File work) throws IOException {
+        String xml = readText(manifest);
+        if (Pattern.compile("\\bpackage\\s*=").matcher(xml).find()) return manifest;
+
+        String packageName = readGradleValue(new File(app, "build.gradle"), "applicationId");
+        if (packageName == null) packageName = readGradleValue(new File(app, "build.gradle"), "namespace");
+        if (packageName == null) packageName = readGradleValue(new File(app.getParentFile(), "build.gradle"), "namespace");
+        if (packageName == null) packageName = "com.kixide.generated";
+
+        Matcher root = Pattern.compile("<manifest\\b").matcher(xml);
+        if (!root.find()) throw new IOException("AndroidManifest.xml has no <manifest> root element.");
+        int insertAt = root.end();
+        String updated = xml.substring(0, insertAt) + " package=\\"" + packageName + "\\"" + xml.substring(insertAt);
+        File generatedManifest = new File(work, "AndroidManifest.xml");
+        try (FileOutputStream out = new FileOutputStream(generatedManifest)) {
+            out.write(updated.getBytes(StandardCharsets.UTF_8));
+        }
+        log("Manifest package attribute was missing; using " + packageName + ".");
+        return generatedManifest;
+    }
+
+    private static String readGradleValue(File gradleFile, String key) {
+        if (!gradleFile.isFile()) return null;
+        try {
+            Matcher matcher = Pattern.compile("\\b" + key + "\\s+[\\\"']([^\\\"']+)[\\\"']")
+                    .matcher(readText(gradleFile));
+            return matcher.find() ? matcher.group(1).trim() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static int readManifestInt(File manifest, String key, int fallback) {
