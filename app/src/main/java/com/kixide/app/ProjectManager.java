@@ -172,7 +172,7 @@ final class ProjectManager {
 
     private static void validateChildName(String name) throws IOException {
         if (name == null || name.trim().length() == 0 || ".".equals(name) || "..".equals(name)
-                || name.indexOf('/') >= 0 || name.indexOf('\\\\') >= 0) {
+                || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
             throw new IOException("Enter a valid file or folder name without path separators.");
         }
         String trimmed = name.trim();
