@@ -36,7 +36,7 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * Offline Android APK pipeline:
- * AAPT2 resources -> ECJ Java compile -> D8 dex -> APK merge -> zipalign -> apksigner.
+ * AAPT2 resources -> ECJ Java compile -> D8 dex -> APK merge -> zipalign -> apksig signing.
  *
  * The tool binaries and DEX-enabled Java tool JARs are user-imported; no remote service is used.
  */
@@ -352,16 +352,10 @@ final class OfflineAndroidBuildEngine {
 
     private void runCommand(String[] command, File directory, File temporary, String label)
             throws Exception {
-        runCommand(command, directory, temporary, label, null);
-    }
-
-    private void runCommand(String[] command, File directory, File temporary, String label,
-                            Map<String, String> extraEnvironment) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.directory(directory);
         builder.redirectErrorStream(true);
         builder.environment().put("TMPDIR", temporary.getAbsolutePath());
-        if (extraEnvironment != null) builder.environment().putAll(extraEnvironment);
         Process process;
         try {
             process = builder.start();
