@@ -60,7 +60,7 @@ final class ProjectManager {
                 "plugins { id \"com.android.application\" }\n\n" +
                 "android {\n    namespace \"com.example.starter\"\n    compileSdk 35\n" +
                 "    defaultConfig { applicationId \"com.example.starter\"; minSdk 23; targetSdk 28; versionCode 1; versionName \"1.0\"; ndk { abiFilters \"armeabi-v7a\" } }\n" +
-                "    compileOptions { sourceCompatibility JavaVersion.VERSION_8; targetCompatibility JavaVersion.VERSION_8 }\n}\n");
+                "    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }\n}\n");
         writeRaw(new File(manifestDir, "AndroidManifest.xml"),
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application android:label=\"Starter App\" android:theme=\"@android:style/Theme.Material.Light.NoActionBar\"><activity android:name=\".MainActivity\" android:exported=\"true\"><intent-filter><action android:name=\"android.intent.action.MAIN\"/><category android:name=\"android.intent.category.LAUNCHER\"/></intent-filter></activity></application></manifest>\n");
         writeRaw(new File(javaDir, "MainActivity.java"),
