@@ -25,7 +25,14 @@ final class SyntaxHighlighter {
             "volatile", "when", "while", "with", "yield", "def", "lambda", "pass",
             "raise", "except", "elif", "None", "and", "or", "not", "global",
             "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE", "FROM", "WHERE",
-            "JOIN", "ON", "AS", "ORDER", "BY", "GROUP", "LIMIT", "PRIMARY", "KEY"
+            "JOIN", "ON", "AS", "ORDER", "BY", "GROUP", "LIMIT", "PRIMARY", "KEY",
+            "auto", "bool", "char", "char16_t", "char32_t", "const", "constexpr", "decltype",
+            "double", "dynamic_cast", "explicit", "friend", "inline", "int", "long", "mutable",
+            "namespace", "noexcept", "nullptr", "operator", "register", "reinterpret_cast",
+            "short", "signed", "sizeof", "static_cast", "struct", "template", "thread_local",
+            "typedef", "typename", "union", "unsigned", "using", "virtual", "wchar_t",
+            "override", "final", "volatile", "jboolean", "jbyte", "jchar", "jshort", "jint",
+            "jlong", "jfloat", "jdouble", "jobject", "jclass", "jstring", "JNIEnv"
     ));
 
     private SyntaxHighlighter() {}
@@ -55,6 +62,12 @@ final class SyntaxHighlighter {
         while (i < length) {
             char ch = source.charAt(i);
 
+            if (ch == '#' && isCppLike(ext)) {
+                int end = lineEnd(source, i);
+                color(text, i, end, annotationColor, Typeface.BOLD);
+                i = end;
+                continue;
+            }
             if (startsWith(source, i, "<!--")) {
                 int end = source.indexOf("-->", i + 4);
                 end = end < 0 ? length : end + 3;
@@ -221,6 +234,12 @@ final class SyntaxHighlighter {
 
     private static boolean isIdentifierPart(char c) {
         return Character.isLetterOrDigit(c) || c == '_' || c == '$';
+    }
+
+    private static boolean isCppLike(String ext) {
+        return "c".equals(ext) || "cc".equals(ext) || "cpp".equals(ext)
+                || "cxx".equals(ext) || "h".equals(ext) || "hh".equals(ext)
+                || "hpp".equals(ext) || "hxx".equals(ext);
     }
 
     private static boolean isHashComment(String ext) {
