@@ -491,9 +491,10 @@ final class OfflineAndroidBuildEngine {
         String xml = readText(manifest);
         if (Pattern.compile("\\bpackage\\s*=").matcher(xml).find()) return manifest;
 
-        String packageName = readGradleValue(new File(app, "build.gradle"), "applicationId");
-        if (packageName == null) packageName = readGradleValue(new File(app, "build.gradle"), "namespace");
+        // R.java belongs to the Gradle namespace; applicationId is only the installed package ID.
+        String packageName = readGradleValue(new File(app, "build.gradle"), "namespace");
         if (packageName == null) packageName = readGradleValue(new File(app.getParentFile(), "build.gradle"), "namespace");
+        if (packageName == null) packageName = readGradleValue(new File(app, "build.gradle"), "applicationId");
         if (packageName == null) packageName = "com.kixide.generated";
 
         Matcher root = Pattern.compile("<manifest\\b").matcher(xml);
