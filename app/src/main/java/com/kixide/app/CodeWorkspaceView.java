@@ -12,6 +12,12 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
+import android.widget.ListPopupWindow;
+import android.graphics.drawable.ColorDrawable;
+import android.text.Spannable;
+import android.text.style.BackgroundColorSpan;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -22,6 +28,8 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -61,6 +69,21 @@ final class CodeWorkspaceView extends FrameLayout {
     private TextView lineNumbers;
     private TextView fileTitle;
     private TextView status;
+
+    private final Deque<EditorSnapshot> undoStack = new ArrayDeque<>();
+    private final Deque<EditorSnapshot> redoStack = new ArrayDeque<>();
+    private String historyText = "";
+    private int historySelection;
+    private boolean restoringHistory;
+    private ListPopupWindow completionPopup;
+    private final List<BackgroundColorSpan> bracketSpans = new ArrayList<>();
+    private List<CodeIntelligence.Diagnostic> javaDiagnostics = new ArrayList<>();
+    private final Runnable completionTask = new Runnable() {
+        @Override public void run() { showCompletionSuggestions(); }
+    };
+    private final Runnable diagnosticsTask = new Runnable() {
+        @Override public void run() { refreshJavaDiagnostics(); }
+    };
     private boolean bindingText;
     private boolean applyingEdit;
     private int changeStart;
@@ -170,6 +193,9 @@ final class CodeWorkspaceView extends FrameLayout {
     }
 
     private void buildUi() {
+        handler.removeCallbacks(completionTask);
+        handler.removeCallbacks(diagnosticsTask);
+        if (completionPopup != null) { completionPopup.dismiss(); completionPopup = null; }
         removeAllViews();
         base = new LinearLayout(getContext());
         base.setOrientation(LinearLayout.VERTICAL);
@@ -216,6 +242,20 @@ final class CodeWorkspaceView extends FrameLayout {
         });
         toolbar.addView(build, new LinearLayout.LayoutParams(dp(39), -1));
 
+        HorizontalScrollView actionsScroll = new HorizontalScrollView(getContext());
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        actionsScroll.setBackgroundColor(theme.panelAlt);
+        LinearLayout actionsRow = new LinearLayout(getContext());
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        addEditorAction(actionsRow, "Undo", this::undo);
+        addEditorAction(actionsRow, "Redo", this::redo);
+        addEditorAction(actionsRow, "Replace", this::showFindReplaceDialog);
+        addEditorAction(actionsRow, "Go to", this::showGoToLineDialog);
+        addEditorAction(actionsRow, "Terminal", () -> ProjectTerminal.show(getContext(), projects.getActiveProject(), theme));
+        addEditorAction(actionsRow, "Problems", this::showDiagnostics);
+        actionsScroll.addView(actionsRow, new HorizontalScrollView.LayoutParams(-2, -1));
+        base.addView(actionsScroll, new LinearLayout.LayoutParams(-1, dp(36)));
+
         tabsScroll = new HorizontalScrollView(getContext());
         tabsScroll.setHorizontalScrollBarEnabled(false);
         tabsScroll.setFillViewport(false);
@@ -249,7 +289,11 @@ final class CodeWorkspaceView extends FrameLayout {
         lineNumbers.setLineSpacing(dp(3), 1f);
         editorLine.addView(lineNumbers, new LinearLayout.LayoutParams(dp(45), -1));
 
-        code = new EditText(getContext());
+        code = new CodeEditorEditText(getContext());
+        ((CodeEditorEditText) code).setSelectionListener((start, end) -> {
+            updateCaretStatus();
+            updateMatchingBrackets();
+        });
         code.setTextColor(theme.text);
         code.setHintTextColor(theme.muted);
         code.setHighlightColor((theme.accent & 0x00ffffff) | 0x55000000);
@@ -293,6 +337,7 @@ final class CodeWorkspaceView extends FrameLayout {
             @Override public void afterTextChanged(Editable editable) {
                 if (bindingText || applyingEdit || activeFile == null) return;
                 applyEditorTyping(editable);
+                recordHistory(editable.toString(), Math.max(0, code.getSelectionStart()));
                 String path = key(activeFile);
                 buffers.put(path, editable.toString());
                 dirtyFiles.add(path);
@@ -301,6 +346,15 @@ final class CodeWorkspaceView extends FrameLayout {
                 updateCaretStatus();
                 handler.removeCallbacks(highlightTask);
                 handler.postDelayed(highlightTask, 180);
+                handler.removeCallbacks(completionTask);
+                handler.postDelayed(completionTask, 260);
+                if (isJavaFile(activeFile)) {
+                    handler.removeCallbacks(diagnosticsTask);
+                    handler.postDelayed(diagnosticsTask, 650);
+                } else {
+                    javaDiagnostics.clear();
+                }
+                updateMatchingBrackets();
             }
         });
         updateEditorHeader();
@@ -388,6 +442,10 @@ final class CodeWorkspaceView extends FrameLayout {
         code.setSelection(code.length());
         bindingText = false;
         SyntaxHighlighter.apply(code.getText(), activeFile == null ? "" : activeFile.getName(), theme);
+        resetHistory(code.getText().toString());
+        javaDiagnostics = activeFile != null && isJavaFile(activeFile)
+                ? CodeIntelligence.javaDiagnostics(code.getText().toString()) : new ArrayList<>();
+        updateMatchingBrackets();
         updateLineNumbers();
         updateEditorHeader();
         updateCaretStatus();
@@ -437,7 +495,8 @@ final class CodeWorkspaceView extends FrameLayout {
         }
         String language = activeFile == null ? "TEXT" : extension(activeFile.getName()).toUpperCase();
         status.setText("Ln " + line + ", Col " + column + "     " + language + "     UTF-8"
-                + (activeFile != null && dirtyFiles.contains(key(activeFile)) ? "     Modified" : ""));
+                + (activeFile != null && dirtyFiles.contains(key(activeFile)) ? "     Modified" : "")
+                + (activeFile != null && isJavaFile(activeFile) ? "     Problems: " + javaDiagnostics.size() : ""));
     }
 
     private void setStatus(String text) {
@@ -737,6 +796,289 @@ final class CodeWorkspaceView extends FrameLayout {
                         toast("Create failed: " + ex.getMessage());
                     }
                 }).show();
+    }
+
+
+    File getActiveFile() { return activeFile; }
+
+    private void addEditorAction(LinearLayout row, String label, Runnable action) {
+        TextView item = new TextView(getContext());
+        item.setText(label);
+        item.setTextColor(theme.text);
+        item.setTextSize(11);
+        item.setGravity(Gravity.CENTER);
+        item.setPadding(dp(12), 0, dp(12), 0);
+        item.setMinWidth(dp(58));
+        item.setOnClickListener(v -> action.run());
+        row.addView(item, new LinearLayout.LayoutParams(-2, -1));
+    }
+
+    private void resetHistory(String value) {
+        undoStack.clear();
+        redoStack.clear();
+        historyText = value == null ? "" : value;
+        historySelection = code == null ? 0 : Math.max(0, code.getSelectionStart());
+        restoringHistory = false;
+    }
+
+    private void recordHistory(String value, int selection) {
+        if (restoringHistory || value.equals(historyText)) return;
+        undoStack.addLast(new EditorSnapshot(historyText, historySelection));
+        while (undoStack.size() > 120) undoStack.removeFirst();
+        redoStack.clear();
+        historyText = value;
+        historySelection = selection;
+    }
+
+    private void undo() {
+        if (code == null || activeFile == null || undoStack.isEmpty()) {
+            toast("Nothing to undo.");
+            return;
+        }
+        redoStack.addLast(new EditorSnapshot(code.getText().toString(), code.getSelectionStart()));
+        restoreHistory(undoStack.removeLast());
+    }
+
+    private void redo() {
+        if (code == null || activeFile == null || redoStack.isEmpty()) {
+            toast("Nothing to redo.");
+            return;
+        }
+        undoStack.addLast(new EditorSnapshot(code.getText().toString(), code.getSelectionStart()));
+        restoreHistory(redoStack.removeLast());
+    }
+
+    private void restoreHistory(EditorSnapshot snapshot) {
+        restoringHistory = true;
+        bindingText = true;
+        code.setText(snapshot.text);
+        code.setSelection(Math.max(0, Math.min(snapshot.selection, code.length())));
+        bindingText = false;
+        restoringHistory = false;
+        historyText = snapshot.text;
+        historySelection = code.getSelectionStart();
+        buffers.put(key(activeFile), snapshot.text);
+        dirtyFiles.add(key(activeFile));
+        SyntaxHighlighter.apply(code.getText(), activeFile.getName(), theme);
+        updateLineNumbers();
+        updateEditorHeader();
+        updateTabs();
+        updateCaretStatus();
+        updateMatchingBrackets();
+        if (isJavaFile(activeFile)) refreshJavaDiagnostics();
+    }
+
+    private void showCompletionSuggestions() {
+        if (code == null || activeFile == null || !code.hasFocus()) return;
+        String source = code.getText().toString();
+        int cursor = Math.max(0, code.getSelectionStart());
+        String prefix = CodeIntelligence.currentPrefix(source, cursor);
+        if (prefix.length() < 2 || prefix.length() > 40) {
+            dismissCompletion();
+            return;
+        }
+        List<String> suggestions = CodeIntelligence.complete(activeFile.getName(), source, prefix);
+        if (suggestions.isEmpty()) {
+            dismissCompletion();
+            return;
+        }
+        if (completionPopup == null) {
+            completionPopup = new ListPopupWindow(getContext());
+            completionPopup.setAnchorView(code);
+            completionPopup.setWidth(dp(250));
+            completionPopup.setHeight(dp(190));
+            completionPopup.setModal(false);
+            completionPopup.setBackgroundDrawable(new ColorDrawable(theme.panel));
+            completionPopup.setOnItemClickListener((parent, view, position, id) -> {
+                Object value = parent.getItemAtPosition(position);
+                if (value != null) insertCompletion(value.toString());
+            });
+        }
+        completionPopup.setAdapter(new ArrayAdapter<>(getContext(),
+                android.R.layout.simple_list_item_1, suggestions));
+        if (!completionPopup.isShowing()) completionPopup.show();
+    }
+
+    private void dismissCompletion() {
+        if (completionPopup != null && completionPopup.isShowing()) completionPopup.dismiss();
+    }
+
+    private void insertCompletion(String value) {
+        if (code == null || activeFile == null) return;
+        dismissCompletion();
+        int cursor = Math.max(0, code.getSelectionStart());
+        String source = code.getText().toString();
+        String prefix = CodeIntelligence.currentPrefix(source, cursor);
+        int start = Math.max(0, cursor - prefix.length());
+        code.getText().replace(start, cursor, value);
+        code.setSelection(Math.min(code.length(), start + value.length()));
+        code.requestFocus();
+    }
+
+    private void updateMatchingBrackets() {
+        if (code == null) return;
+        Editable editable = code.getText();
+        for (BackgroundColorSpan span : bracketSpans) editable.removeSpan(span);
+        bracketSpans.clear();
+        int[] match = CodeIntelligence.findMatchingBracket(editable.toString(), code.getSelectionStart());
+        if (match == null) return;
+        int color = (theme.accent & 0x00ffffff) | 0x66000000;
+        for (int position : match) {
+            BackgroundColorSpan span = new BackgroundColorSpan(color);
+            editable.setSpan(span, position, position + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            bracketSpans.add(span);
+        }
+    }
+
+    private boolean isJavaFile(File file) {
+        return file != null && file.getName().toLowerCase(java.util.Locale.US).endsWith(".java");
+    }
+
+    private void refreshJavaDiagnostics() {
+        if (activeFile == null || !isJavaFile(activeFile) || code == null) {
+            javaDiagnostics.clear();
+            updateCaretStatus();
+            return;
+        }
+        javaDiagnostics = CodeIntelligence.javaDiagnostics(code.getText().toString());
+        updateCaretStatus();
+    }
+
+    private void showDiagnostics() {
+        if (activeFile == null || !isJavaFile(activeFile)) {
+            toast("Quick diagnostics currently support Java files.");
+            return;
+        }
+        refreshJavaDiagnostics();
+        if (javaDiagnostics.isEmpty()) {
+            new AlertDialog.Builder(getContext()).setTitle("Java diagnostics")
+                    .setMessage("No structural errors found.\n\nThis offline check validates strings, comments and matching delimiters. It is not a full Java type checker.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        String[] items = new String[javaDiagnostics.size()];
+        for (int i = 0; i < javaDiagnostics.size(); i++) {
+            CodeIntelligence.Diagnostic issue = javaDiagnostics.get(i);
+            items[i] = "Line " + issue.line + ", Col " + issue.column + "  —  " + issue.message;
+        }
+        new AlertDialog.Builder(getContext()).setTitle("Java diagnostics (" + items.length + ")")
+                .setItems(items, (dialog, which) -> goToLine(javaDiagnostics.get(which).line,
+                        javaDiagnostics.get(which).column))
+                .setPositiveButton("Close", null).show();
+    }
+
+    private void showGoToLineDialog() {
+        if (code == null || activeFile == null) { toast("Open a source file first."); return; }
+        EditText input = new EditText(getContext());
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("Line number");
+        input.setTextColor(theme.text);
+        input.setHintTextColor(theme.muted);
+        new AlertDialog.Builder(getContext()).setTitle("Go to line")
+                .setView(input).setNegativeButton("Cancel", null)
+                .setPositiveButton("Go", (dialog, which) -> {
+                    try { goToLine(Integer.parseInt(input.getText().toString()), 1); }
+                    catch (Exception ex) { toast("Enter a valid line number."); }
+                }).show();
+    }
+
+    private void goToLine(int requestedLine, int requestedColumn) {
+        if (code == null) return;
+        String source = code.getText().toString();
+        int line = Math.max(1, requestedLine);
+        int offset = 0;
+        for (int i = 1; i < line && offset < source.length(); i++) {
+            int next = source.indexOf('\n', offset);
+            if (next < 0) { offset = source.length(); break; }
+            offset = next + 1;
+        }
+        int end = source.indexOf('\n', offset);
+        if (end < 0) end = source.length();
+        offset = Math.min(end, offset + Math.max(0, requestedColumn - 1));
+        code.requestFocus();
+        code.setSelection(offset);
+        updateCaretStatus();
+        updateMatchingBrackets();
+    }
+
+    private void showFindReplaceDialog() {
+        if (code == null || activeFile == null) { toast("Open a source file first."); return; }
+        LinearLayout layout = new LinearLayout(getContext());
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(18), dp(6), dp(18), dp(6));
+        EditText search = new EditText(getContext());
+        search.setSingleLine(true);
+        search.setHint("Find text");
+        search.setTextColor(theme.text);
+        search.setHintTextColor(theme.muted);
+        EditText replacement = new EditText(getContext());
+        replacement.setSingleLine(true);
+        replacement.setHint("Replace with");
+        replacement.setTextColor(theme.text);
+        replacement.setHintTextColor(theme.muted);
+        layout.addView(search, new LinearLayout.LayoutParams(-1, dp(48)));
+        layout.addView(replacement, new LinearLayout.LayoutParams(-1, dp(48)));
+        LinearLayout actions = new LinearLayout(getContext());
+        actions.setGravity(Gravity.CENTER);
+        TextView next = toolButton("Next");
+        TextView replace = toolButton("Replace");
+        TextView all = toolButton("Replace all");
+        actions.addView(next, new LinearLayout.LayoutParams(0, dp(42), 1));
+        actions.addView(replace, new LinearLayout.LayoutParams(0, dp(42), 1));
+        actions.addView(all, new LinearLayout.LayoutParams(0, dp(42), 1));
+        layout.addView(actions);
+        AlertDialog dialog = new AlertDialog.Builder(getContext()).setTitle("Find & Replace")
+                .setView(layout).setNegativeButton("Done", null).create();
+        next.setOnClickListener(v -> findNext(search.getText().toString()));
+        replace.setOnClickListener(v -> {
+            String term = search.getText().toString();
+            if (term.length() == 0) return;
+            int start = code.getSelectionStart(), end = code.getSelectionEnd();
+            if (start < 0 || end <= start || !code.getText().subSequence(start, end).toString().equals(term)) {
+                if (!findNext(term)) return;
+                start = code.getSelectionStart();
+                end = code.getSelectionEnd();
+            }
+            code.getText().replace(start, end, replacement.getText().toString());
+        });
+        all.setOnClickListener(v -> {
+            String term = search.getText().toString();
+            if (term.length() == 0) return;
+            String source = code.getText().toString();
+            String target = replacement.getText().toString();
+            StringBuilder changed = new StringBuilder();
+            int cursor = 0, count = 0, found;
+            while ((found = source.indexOf(term, cursor)) >= 0) {
+                changed.append(source, cursor, found).append(target);
+                cursor = found + term.length();
+                count++;
+            }
+            if (count == 0) { toast("No matches found."); return; }
+            changed.append(source.substring(cursor));
+            code.getText().replace(0, code.length(), changed.toString());
+            code.setSelection(Math.min(code.length(), changed.length()));
+            toast("Replaced " + count + " occurrence(s).");
+        });
+        dialog.show();
+    }
+
+    private boolean findNext(String term) {
+        if (term == null || term.length() == 0 || code == null) return false;
+        String source = code.getText().toString();
+        int found = source.indexOf(term, Math.max(0, code.getSelectionEnd()));
+        if (found < 0) found = source.indexOf(term);
+        if (found < 0) { toast("No match found."); return false; }
+        code.requestFocus();
+        code.setSelection(found, found + term.length());
+        updateCaretStatus();
+        return true;
+    }
+
+    private static final class EditorSnapshot {
+        final String text;
+        final int selection;
+        EditorSnapshot(String text, int selection) { this.text = text; this.selection = selection; }
     }
 
     private TextView toolButton(String value) {
