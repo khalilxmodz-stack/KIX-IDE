@@ -69,14 +69,16 @@ final class CodeIntelligence {
         int at = cursor >= 0 && cursor < source.length() && isBracket(source.charAt(cursor))
                 ? cursor : (cursor > 0 && cursor - 1 < source.length()
                 && isBracket(source.charAt(cursor - 1)) ? cursor - 1 : -1);
-        if (at < 0 || !isCodePosition(source, at)) return null;
+        if (at < 0) return null;
+        boolean[] codeMask = codePositions(source);
+        if (!codeMask[at]) return null;
         char ch = source.charAt(at);
         char target = matching(ch);
         int direction = isOpening(ch) ? 1 : -1;
         int depth = 0;
         if (direction > 0) {
             for (int i = at; i < source.length(); i++) {
-                if (!isCodePosition(source, i)) continue;
+                if (!codeMask[i]) continue;
                 char c = source.charAt(i);
                 if (c == ch) depth++;
                 else if (c == target && --depth == 0) return new int[]{at, i};
@@ -92,16 +94,29 @@ final class CodeIntelligence {
         return null;
     }
 
-    private static boolean isCodePosition(String source, int target) {
-        boolean lineComment = false, blockComment = false;
+    private static boolean[] codePositions(String source) {
+        boolean[] mask = new boolean[source.length()];
+        boolean lineComment = false, blockComment = false, textBlock = false;
         char quote = 0;
         boolean escape = false;
-        for (int i = 0; i <= target && i < source.length(); i++) {
+        for (int i = 0; i < source.length(); i++) {
             char c = source.charAt(i);
-            if (lineComment) { if (c == '\n') lineComment = false; continue; }
+            if (lineComment) {
+                if (c == '\n') lineComment = false;
+                continue;
+            }
             if (blockComment) {
                 if (c == '*' && i + 1 < source.length() && source.charAt(i + 1) == '/') {
-                    blockComment = false; i++;
+                    blockComment = false;
+                    i++;
+                }
+                continue;
+            }
+            if (textBlock) {
+                if (c == '"' && i + 2 < source.length()
+                        && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                    textBlock = false;
+                    i += 2;
                 }
                 continue;
             }
@@ -116,17 +131,23 @@ final class CodeIntelligence {
                 if (next == '/') { lineComment = true; i++; continue; }
                 if (next == '*') { blockComment = true; i++; continue; }
             }
-            if (c == '"' || c == '\'') quote = c;
-            if (i == target) return quote == 0;
+            if (c == '"' && i + 2 < source.length()
+                    && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                textBlock = true;
+                i += 2;
+                continue;
+            }
+            if (c == '"' || c == '\'') { quote = c; continue; }
+            mask[i] = true;
         }
-        return true;
+        return mask;
     }
 
     static List<Diagnostic> javaDiagnostics(String source) {
         List<Diagnostic> result = new ArrayList<>();
         if (source == null || source.length() > 512 * 1024) return result;
         List<OpenToken> stack = new ArrayList<>();
-        boolean lineComment = false, blockComment = false;
+        boolean lineComment = false, blockComment = false, textBlock = false;
         char quote = 0;
         boolean escaped = false;
         int quoteLine = 1, line = 1, column = 0;
@@ -150,6 +171,17 @@ final class CodeIntelligence {
                     blockComment = false; i++; column++;
                 }
                 continue;
+            }
+            if (textBlock) {
+                if (c == '"' && i + 2 < source.length() && source.charAt(i + 1) == '"'
+                        && source.charAt(i + 2) == '"') {
+                    textBlock = false; i += 2; column += 2;
+                }
+                continue;
+            }
+            if (quote == 0 && c == '"' && i + 2 < source.length()
+                    && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                textBlock = true; i += 2; column += 2; continue;
             }
             if (quote != 0) {
                 if (escaped) escaped = false;
