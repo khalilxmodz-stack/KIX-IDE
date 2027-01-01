@@ -5,8 +5,11 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.Enumeration;
 
-/** Executes the imported KIX build-runner contract and streams its console output. */
+/** Executes the imported KIX build-runner contract and verifies the resulting APK. */
 final class BuildRunner {
     interface LogSink { void onLine(String line); }
 
@@ -20,6 +23,7 @@ final class BuildRunner {
         }
         if (project == null || !project.isDirectory()) throw new IOException("No active project.");
         if (!output.exists() && !output.mkdirs()) throw new IOException("Cannot create build output folder.");
+        clearDirectory(output);
 
         ProcessBuilder builder = new ProcessBuilder(
                 toolchain.executable.getAbsolutePath(),
@@ -41,6 +45,51 @@ final class BuildRunner {
                 if (sink != null) sink.onLine(line);
             }
         }
-        return process.waitFor();
+        int exitCode = process.waitFor();
+        if (exitCode == 0) {
+            File apk = findValidApk(output, 0);
+            if (apk == null) {
+                throw new IOException("Build runner returned success but no valid APK containing AndroidManifest.xml was produced.");
+            }
+            if (sink != null) sink.onLine("Verified APK: " + apk.getAbsolutePath());
+        }
+        return exitCode;
+    }
+
+    private static File findValidApk(File folder, int depth) {
+        if (folder == null || depth > 5) return null;
+        File[] children = folder.listFiles();
+        if (children == null) return null;
+        for (File child : children) {
+            if (child.isDirectory()) {
+                File nested = findValidApk(child, depth + 1);
+                if (nested != null) return nested;
+            } else if (child.isFile() && child.getName().toLowerCase().endsWith(".apk") && hasAndroidManifest(child)) {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasAndroidManifest(File apk) {
+        try (ZipFile zip = new ZipFile(apk)) {
+            return zip.getEntry("AndroidManifest.xml") != null;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private static void clearDirectory(File folder) throws IOException {
+        File[] children = folder.listFiles();
+        if (children == null) return;
+        for (File child : children) deleteRecursively(child);
+    }
+
+    private static void deleteRecursively(File file) throws IOException {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) for (File child : children) deleteRecursively(child);
+        }
+        if (file.exists() && !file.delete()) throw new IOException("Cannot remove previous build output: " + file.getName());
     }
 }
