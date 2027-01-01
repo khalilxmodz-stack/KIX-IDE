@@ -108,6 +108,7 @@ final class ToolchainManager {
         String name = packageRoot.getName();
         String version = "unknown";
         String hostAbi = "";
+        boolean targetAbiListed = false;
         String androidJarPath = "platforms/android-35/android.jar";
         String ecjPath = "compiler/ecj.dex.jar";
         String d8Path = "compiler/d8.dex.jar";
@@ -125,6 +126,12 @@ final class ToolchainManager {
                 name = json.optString("name", name);
                 version = json.optString("version", version);
                 hostAbi = json.optString("hostAbi", "");
+                JSONArray targetAbis = json.optJSONArray("targetAbis");
+                if (targetAbis != null) {
+                    for (int i = 0; i < targetAbis.length(); i++) {
+                        if (TARGET_ABI.equals(targetAbis.optString(i))) targetAbiListed = true;
+                    }
+                }
                 androidJarPath = json.optString("androidJar", androidJarPath);
                 ecjPath = json.optString("ecjDexJar", ecjPath);
                 d8Path = json.optString("d8DexJar", d8Path);
@@ -146,7 +153,9 @@ final class ToolchainManager {
 
         if (error == null && !TARGET_ABI.equals(hostAbi)) {
             error = "Toolchain hostAbi must be " + TARGET_ABI + ".";
-        } else if (error == null && !validZip(androidJar, null)) {
+        } else if (error == null && !targetAbiListed) {
+            error = "Toolchain targetAbis must include " + TARGET_ABI + ".";
+        } else if (error == null && !validZip(androidJar, "android/app/Activity.class")) {
             error = "Android platform android.jar is missing or invalid: " + androidJarPath;
         } else if (error == null && !validZip(ecjDexJar, "classes.dex")) {
             error = "ECJ compiler must be a DEX-enabled JAR containing classes.dex: " + ecjPath;
