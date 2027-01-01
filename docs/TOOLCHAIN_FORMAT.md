@@ -13,6 +13,8 @@ kix-toolchain/
     └── kix-build
 ```
 
+A ZIP may include one additional wrapper directory around this package; KIX IDE searches the import root and its immediate child folders for the manifest.
+
 ## Manifest
 
 ```json
@@ -30,7 +32,7 @@ kix-toolchain/
 - `entrypoint` is relative to the package root. It must not escape that root.
 - A native ELF entrypoint must be little-endian ELF32 for ARM (e_machine = EM_ARM). A shell entrypoint must start with `#!/system/bin/sh` or `#!/system/bin/env sh`; every native child tool it invokes must also be Android/ARMv7 compatible.
 
-A Linux x86/x64 compiler, or a Linux ARM binary linked against glibc, is not made Android-compatible merely by renaming it. The manifest checks are a basic gate, not a complete ABI/linker dependency audit.
+A Linux x86/x64 compiler, or a Linux ARM binary linked against glibc, is not made Android-compatible merely by renaming it. The manifest and ELF checks are preliminary checks, not a complete ABI/linker dependency audit.
 
 ## Build command contract
 
@@ -44,7 +46,7 @@ bin/kix-build \
   --abi armeabi-v7a
 ```
 
-The tool may also read `KIX_TARGET_ABI`, `ANDROID_ABI`, and `KIX_VARIANT` from its environment. It should return exit code 0 only after writing a valid APK to the supplied output directory. Non-zero exit codes are shown in the Build Console.
+The tool may also read `KIX_TARGET_ABI`, `ANDROID_ABI`, and `KIX_VARIANT` from its environment. It should return exit code 0 only after writing a valid APK to the supplied output directory. The APK must contain AndroidManifest.xml. Any native shared libraries packaged in the APK must be under `lib/armeabi-v7a/`; APKs containing other native ABIs are rejected. Non-zero exit codes are shown in the Build Console.
 
 ## Security and import limits
 
