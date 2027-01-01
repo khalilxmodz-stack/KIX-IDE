@@ -2,6 +2,11 @@ plugins {
     id "com.android.application"
 }
 
+dependencies {
+    // Real project-wide Java diagnostics and the same compiler used by offline APK builds.
+    implementation "org.eclipse.jdt:ecj:3.47.0"
+}
+
 android {
     namespace "com.kixide.app"
     compileSdk 35
@@ -34,6 +39,10 @@ android {
             minifyEnabled false
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
+    }
+
+    androidResources {
+        noCompress += ["zip"]
     }
 
     packaging {
