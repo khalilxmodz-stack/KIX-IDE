@@ -331,7 +331,8 @@ public class MainActivity extends Activity {
     }
 
     private void renderAppearance() {
-        addTitle("Appearance", "Personalize the KIX IDE workbench and code editor.");
+        addTitle("Appearance", "Choose from 18 color themes, separate workbench/editor fonts, and adjustable code text size.");
+
         panelStart();
         addLabel("COLOR THEMES", ACCENT, 10, true);
         AppearanceManager.Theme[] themes = appearance.getThemes();
@@ -358,10 +359,11 @@ public class MainActivity extends Activity {
         panelEnd();
 
         panelStart();
-        addLabel("FONT FAMILY", ACCENT, 10, true);
-        String[] fonts = appearance.getFonts();
-        for (String font : fonts) {
-            Button choice = makeButton((font.equals(appearance.getFont()) ? "✓  " : "") + font, font.equals(appearance.getFont()));
+        addLabel("WORKBENCH FONT", ACCENT, 10, true);
+        addText("Changes menus, buttons and labels.", MUTED, 10, false);
+        for (String font : appearance.getFonts()) {
+            boolean selected = font.equals(appearance.getFont());
+            Button choice = makeButton((selected ? "✓  " : "") + font, selected);
             choice.setOnClickListener(v -> {
                 if ("Custom".equals(font)) chooseFont();
                 else {
@@ -371,7 +373,24 @@ public class MainActivity extends Activity {
             });
             panel.addView(choice);
         }
-        addText("Custom font supports TTF and OTF files. The imported font is stored inside KIX IDE.", MUTED, 10, false);
+        panelEnd();
+
+        panelStart();
+        addLabel("CODE EDITOR FONT", ACCENT, 10, true);
+        addText("Choose a fixed-width font or a readable proportional font for source files.", MUTED, 10, false);
+        for (String font : appearance.getEditorFonts()) {
+            boolean selected = font.equals(appearance.getEditorFont());
+            Button choice = makeButton((selected ? "✓  " : "") + font, selected);
+            choice.setOnClickListener(v -> {
+                if ("Custom".equals(font)) chooseFont();
+                else {
+                    appearance.setEditorFont(font);
+                    render();
+                }
+            });
+            panel.addView(choice);
+        }
+        addText("Custom fonts accept TTF or OTF files. A custom font is stored privately inside KIX IDE.", MUTED, 10, false);
         panelEnd();
 
         panelStart();
@@ -621,7 +640,8 @@ public class MainActivity extends Activity {
                     if (!temporary.renameTo(target)) throw new IOException("Cannot save custom font.");
                     Typeface.createFromFile(target);
                     appearance.setFont("Custom");
-                    runOnUiThread(() -> { selectedPage = 3; render(); toast("Custom font imported."); });
+                    appearance.setEditorFont("Custom");
+                    runOnUiThread(() -> { selectedPage = 3; render(); toast("Custom font imported for the workbench and editor."); });
                 } catch (Exception ex) {
                     runOnUiThread(() -> toast("Font import failed: " + ex.getMessage()));
                 }
