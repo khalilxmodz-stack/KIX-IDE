@@ -1,17 +1,18 @@
 # KIX IDE
 
-A lightweight, Java-first Android IDE foundation inspired by AIDE, designed to remain usable on older and 32-bit ARM Android devices.
+A Java-first mobile Integrated Development Environment inspired by AIDE, with a low-dependency Android UI and an ARMv7-focused offline build pipeline.
 
-## Current foundation (0.1.0)
+## Current workbench
 
-- Platform-only Android Java UI; no AndroidX or third-party runtime UI dependencies.
-- Project Explorer with SAF folder import, a private project copy, a starter project, and a small text-file editor.
-- Compiler Manager with folder and ZIP import, safe ZIP extraction, persistent active-toolchain selection, and automatic restore on launch.
-- ARMv7 (armeabi-v7a) toolchain manifest and entrypoint validation.
-- Build screen for Debug and Release variants with a console and APK-output verification.
-- Build output is rejected as unsuccessful unless the runner exits with code 0 and produces a ZIP-valid APK containing AndroidManifest.xml.
+- Project Explorer with SAF folder import, private project copies, starter project and a lightweight text editor.
+- Compiler Manager for importing a complete offline Android toolchain from a folder or ZIP. The selected toolchain is remembered across launches.
+- Local Android APK pipeline: AAPT2 resource compile/link, ECJ Java compilation, D8 dexing, APK assembly, zipalign, apksigner signing and signature verification.
+- APK export to user-selected shared storage.
+- 12 saved color themes: Midnight, AMOLED Black, Dracula, Nord, Monokai, Solarized Dark, Ocean, Forest, Light, Rose, Coffee and Terminal Green.
+- Font presets for Default, Sans, Sans Light, Sans Condensed, Serif, Monospace, Casual and Cursive, plus imported custom TTF/OTF fonts.
+- Adjustable editor font size.
 
-## Build the KIX IDE Android app
+## Build KIX IDE itself
 
 Requirements:
 
@@ -26,24 +27,20 @@ From the repository root:
 
 The APK is written to app/build/outputs/apk/debug/.
 
-The app uses minSdk 23 and is Java-only at this stage, so it can run on supported 32-bit Android devices. The abiFilters setting for armeabi-v7a configures native libraries added to this app in later stages; it does not turn Java bytecode into 32-bit machine code or force a Java-only APK to run exclusively in a 32-bit process.
+KIX IDE has minSdk 23 and intentionally avoids AndroidX and runtime UI dependencies. It is Java-only today, so it can run on supported 32-bit Android devices; native libraries added to KIX itself must target armeabi-v7a.
 
-## Imported toolchain contract
+## Build another Android app inside KIX IDE
 
-KIX IDE does not bundle an Android compiler or SDK yet. The Build screen delegates work to a user-imported on-device build runner. The package must contain kix-toolchain.json and an Android/ARMv7-compatible entrypoint. See docs/TOOLCHAIN_FORMAT.md.
+The on-device builder does not download dependencies or use a remote build server. Import the complete Android ARMv7 toolchain package described in docs/TOOLCHAIN_FORMAT.md, then import a JKS/PKCS12 signing key on the Build page.
 
-A desktop Linux x86/x64 toolchain is not compatible with an ARMv7 Android host. A matching ELF header is only a preliminary check; runtime linker dependencies and child tools must also be Android-compatible.
+The first-stage builder supports a simple Android module layout with Java source, manifest, resources, assets, JAR dependencies and optional ARMv7 native libraries. It does not execute Gradle or resolve Maven/AAR dependencies yet. Desktop Linux SDK binaries are not compatible with Android/ARMv7.
 
-## Storage and safety
+Passwords are not stored in preferences. The keystore is copied into private app storage; the user is responsible for protecting and backing up release keys.
 
-- Imported project and toolchain files are copied to app-private storage, so their original SAF location is not required after import.
-- Active project and toolchain selections are persisted between launches.
-- ZIP path traversal is rejected and import sizes are capped.
-- Compiler entrypoints are executable code. Import only toolchains from sources you trust.
+## Development stages
 
-## Planned next steps
-
-1. Real on-device Java/Android build engine and Android SDK package layout.
-2. Native C/C++ compiler integration and NDK sysroot support.
-3. Syntax highlighting, tabs, search, project templates, and diagnostics.
-4. APK signing, installation, and artifact management.
+1. Local Java/Android APK pipeline and appearance customization.
+2. Improved Java editor: syntax highlighting, tabs, completion, diagnostics and project templates.
+3. Native C/C++ compiler and NDK sysroot support.
+4. Gradle-compatible project import and dependency resolution.
+5. More build artifact controls, APK installation and debugger support.
