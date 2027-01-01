@@ -248,9 +248,9 @@ public class MainActivity extends Activity {
         addCode("platforms/android-35/android.jar\n" +
                 "compiler/ecj.dex.jar\n" +
                 "compiler/d8.dex.jar\n" +
+                "compiler/apksig.dex.jar\n" +
                 "bin/aapt2\n" +
                 "bin/zipalign\n" +
-                "bin/apksigner\n" +
                 "kix-toolchain.json");
         addText("ECJ and D8 must be packaged as DEX-enabled JARs containing classes.dex. AAPT2, zipalign and apksigner must be built for Android ARMv7 (or be Android shell scripts that launch compatible child tools). Desktop Linux x86/x64 SDK binaries cannot run here.", MUTED, 11, false);
         addText("Full package specification: docs/TOOLCHAIN_FORMAT.md", BLUE, 11, false);
@@ -309,7 +309,7 @@ public class MainActivity extends Activity {
                 "ECJ Java compilation\n" +
                 "D8 .class -> classes.dex\n" +
                 "APK assembly + assets + jniLibs\n" +
-                "zipalign -> apksigner -> verify");
+                "zipalign -> apksig sign + verify");
         addSectionTitle("BUILD CONSOLE");
         buildLog = new TextView(this);
         buildLog.setTextColor(TEXT);
