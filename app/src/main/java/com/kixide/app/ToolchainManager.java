@@ -114,7 +114,7 @@ final class ToolchainManager {
         String d8Path = "compiler/d8.dex.jar";
         String aapt2Path = "bin/aapt2";
         String zipalignPath = "bin/zipalign";
-        String apksignerPath = "bin/apksigner";
+        String apksigPath = "compiler/apksig.dex.jar";
         int compileSdk = 35;
         String error = null;
 
@@ -137,7 +137,7 @@ final class ToolchainManager {
                 d8Path = json.optString("d8DexJar", d8Path);
                 aapt2Path = json.optString("aapt2", aapt2Path);
                 zipalignPath = json.optString("zipalign", zipalignPath);
-                apksignerPath = json.optString("apksigner", apksignerPath);
+                apksigPath = json.optString("apksigDexJar", apksigPath);
                 compileSdk = json.optInt("compileSdk", compileSdk);
             } catch (Exception ex) {
                 error = "Invalid kix-toolchain.json: " + ex.getMessage();
@@ -149,7 +149,7 @@ final class ToolchainManager {
         File d8DexJar = resolve(packageRoot, d8Path);
         File aapt2 = resolve(packageRoot, aapt2Path);
         File zipalign = resolve(packageRoot, zipalignPath);
-        File apksigner = resolve(packageRoot, apksignerPath);
+        File apksigDexJar = resolve(packageRoot, apksigPath);
 
         if (error == null && !TARGET_ABI.equals(hostAbi)) {
             error = "Toolchain hostAbi must be " + TARGET_ABI + ".";
@@ -165,21 +165,20 @@ final class ToolchainManager {
             error = "AAPT2 is missing or is not an Android ARMv7 executable: " + aapt2Path;
         } else if (error == null && !isAndroidArm32Executable(zipalign)) {
             error = "zipalign is missing or is not an Android ARMv7 executable: " + zipalignPath;
-        } else if (error == null && !isAndroidArm32Executable(apksigner)) {
-            error = "apksigner is missing or is not an Android ARMv7 executable: " + apksignerPath;
+        } else if (error == null && !validZip(apksigDexJar, "classes.dex")) {
+            error = "APK signing library must be a DEX-enabled JAR containing classes.dex: " + apksigPath;
         }
 
         if (error == null) {
             aapt2.setExecutable(true, true);
             zipalign.setExecutable(true, true);
-            apksigner.setExecutable(true, true);
         }
         boolean ready = error == null;
         String status = ready
-                ? "Ready — ECJ, D8, AAPT2, zipalign and APK signer validated for ARMv7."
+                ? "Ready — ECJ, D8, apksig, AAPT2 and zipalign validated for offline ARMv7 builds."
                 : error;
         return new ToolchainInfo(id, packageRoot, name, version, hostAbi, compileSdk,
-                androidJar, ecjDexJar, d8DexJar, aapt2, zipalign, apksigner, ready, status);
+                androidJar, ecjDexJar, d8DexJar, apksigDexJar, aapt2, zipalign, ready, status);
     }
 
     private static File locatePackageRoot(File importedFolder) {
@@ -270,13 +269,13 @@ final class ToolchainManager {
         final File d8DexJar;
         final File aapt2;
         final File zipalign;
-        final File apksigner;
+        final File apksigDexJar;
         final boolean ready;
         final String status;
 
         ToolchainInfo(String id, File root, String name, String version, String hostAbi, int compileSdk,
-                      File androidJar, File ecjDexJar, File d8DexJar, File aapt2, File zipalign,
-                      File apksigner, boolean ready, String status) {
+                      File androidJar, File ecjDexJar, File d8DexJar, File apksigDexJar,
+                      File aapt2, File zipalign, boolean ready, String status) {
             this.id = id;
             this.root = root;
             this.name = name;
@@ -288,7 +287,7 @@ final class ToolchainManager {
             this.d8DexJar = d8DexJar;
             this.aapt2 = aapt2;
             this.zipalign = zipalign;
-            this.apksigner = apksigner;
+            this.apksigDexJar = apksigDexJar;
             this.ready = ready;
             this.status = status;
         }
