@@ -471,11 +471,13 @@ final class OfflineAndroidBuildEngine {
     private void verifyApk(File apk) throws IOException {
         if (!apk.isFile() || apk.length() < 1024) throw new IOException("Signed APK is missing or unexpectedly small.");
         boolean manifest = false;
+        boolean dex = false;
         try (ZipFile zip = new ZipFile(apk)) {
             java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
                 String name = entries.nextElement().getName();
                 if ("AndroidManifest.xml".equals(name)) manifest = true;
+                if ("classes.dex".equals(name)) dex = true;
                 if (name.startsWith("lib/") && name.endsWith(".so")
                         && !name.startsWith("lib/" + ToolchainManager.TARGET_ABI + "/")) {
                     throw new IOException("APK includes a non-ARMv7 native library: " + name);
@@ -485,6 +487,7 @@ final class OfflineAndroidBuildEngine {
             throw new IOException("Final APK is not a valid ZIP archive: " + ex.getMessage(), ex);
         }
         if (!manifest) throw new IOException("Final APK is missing AndroidManifest.xml.");
+        if (!dex) throw new IOException("Final APK is missing classes.dex.");
     }
 
     private File ensureManifestPackage(File manifest, File app, File work) throws IOException {
