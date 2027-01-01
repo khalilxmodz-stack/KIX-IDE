@@ -157,8 +157,6 @@ final class ToolchainManager {
             error = "Toolchain targetAbis must include " + TARGET_ABI + ".";
         } else if (error == null && !validZip(androidJar, "android/app/Activity.class")) {
             error = "Android platform android.jar is missing or invalid: " + androidJarPath;
-        } else if (error == null && !validZip(ecjDexJar, "classes.dex")) {
-            error = "ECJ compiler must be a DEX-enabled JAR containing classes.dex: " + ecjPath;
         } else if (error == null && !validZip(d8DexJar, "classes.dex")) {
             error = "D8 must be supplied as a DEX-enabled JAR containing classes.dex: " + d8Path;
         } else if (error == null && !isAndroidArm32Executable(aapt2)) {
