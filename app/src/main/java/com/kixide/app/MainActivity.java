@@ -799,8 +799,7 @@ public class MainActivity extends Activity {
                 editorWorkspace = new CodeWorkspaceView(this, projects, appearance, appearance.getTheme(),
                         new CodeWorkspaceView.Listener() {
                             @Override public void onBuildRequested() {
-                                selectedPage = 3;
-                                render();
+                                handleEditorBuild();
                             }
                             @Override public void onExplorerRequested() {
                                 selectedPage = 1;
