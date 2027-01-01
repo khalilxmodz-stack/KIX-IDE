@@ -31,11 +31,11 @@ KIX IDE has minSdk 23 and intentionally avoids AndroidX and runtime UI dependenc
 
 ## Build another Android app inside KIX IDE
 
-The on-device builder does not download dependencies or use a remote build server. Import the complete Android ARMv7 toolchain package described in docs/TOOLCHAIN_FORMAT.md, then import a JKS/PKCS12 signing key on the Build page.
+The on-device builder does not download dependencies or use a remote build server. Import the complete Android ARMv7 toolchain package described in docs/TOOLCHAIN_FORMAT.md. Debug builds use a bundled development-only key automatically; Release builds require a user-imported JKS/PKCS12 key.
 
 The first-stage builder supports a simple Android module layout with Java source, manifest, resources, assets, JAR dependencies and optional ARMv7 native libraries. It does not execute Gradle or resolve Maven/AAR dependencies yet. Desktop Linux SDK binaries are not compatible with Android/ARMv7.
 
-Passwords are held in memory only while signing. The keystore is copied into private app storage; the user is responsible for protecting and backing up release keys.
+The public debug key is for local testing only and must never be used to publish an app. Release passwords are held in memory only while signing. The user's release keystore is copied into private app storage; protect and back up release keys.
 
 ## Development stages
 
