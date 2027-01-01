@@ -4,6 +4,9 @@ A Java-first mobile Integrated Development Environment inspired by AIDE, with a 
 
 ## Current workbench
 
+- VS-style source editor as the default screen, with multiple open-file tabs, modified-file markers, save/close controls and a slide-out project explorer opened by a left-edge swipe.
+- Syntax coloring for Java, Kotlin, C/C++, JavaScript/TypeScript, Python, XML/HTML, JSON, CSS, SQL and related source formats, with line numbers, find, auto-indent and paired brackets/quotes.
+- Create files and folders directly inside the active project workspace.
 - Project Explorer with SAF folder import, private project copies, starter project and a lightweight text editor.
 - Compiler Manager for importing a complete offline Android toolchain from a folder or ZIP. The selected toolchain is remembered across launches.
 - Local Android APK pipeline: AAPT2 resource compile/link, ECJ Java compilation, D8 dexing, APK assembly, zipalign, in-process apksig signing and verification.
