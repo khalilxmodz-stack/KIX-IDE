@@ -132,7 +132,8 @@ final class NativeToolchainManager {
             clang.setExecutable(true, true);
             clangxx.setExecutable(true, true);
             String version = probe(clang);
-            if (version.startsWith("Unable to start") || version.startsWith("Compiler test timed out")\n                    || version.startsWith("Clang returned exit code"))
+            if (version.startsWith("Unable to start") || version.startsWith("Compiler test timed out")
+                    || version.startsWith("Clang returned exit code"))
                 throw new IOException(version);
             return new NativeToolchainInfo(root, clang, clangxx, sysroot, api, true,
                     "Ready — " + firstLine(version) + " | target armv7a-linux-androideabi" + api);
