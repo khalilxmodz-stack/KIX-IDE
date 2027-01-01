@@ -1,6 +1,5 @@
 package com.kixide.app;
 
-import android.content.ContentResolver;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -98,11 +97,13 @@ final class ToolchainManager {
     synchronized ToolchainInfo getActiveToolchain() {
         String id = preferences.getString(KEY_ACTIVE, null);
         if (id == null) return null;
-        File folder = new File(root, id);
-        if (!folder.isDirectory()) return null;
+        File importedFolder = new File(root, id);
+        if (!importedFolder.isDirectory()) return null;
 
-        File manifest = new File(folder, "kix-toolchain.json");
-        String name = folder.getName();
+        // ZIP archives commonly wrap the package in one top-level directory.
+        File packageRoot = locatePackageRoot(importedFolder);
+        File manifest = new File(packageRoot, "kix-toolchain.json");
+        String name = packageRoot.getName();
         String version = "unknown";
         String hostAbi = "";
         String entrypoint = "bin/kix-build";
@@ -128,11 +129,11 @@ final class ToolchainManager {
             error = "Manifest missing. Add kix-toolchain.json to the toolchain root.";
         }
 
-        File executable = new File(folder, entrypoint);
+        File executable = new File(packageRoot, entrypoint);
         try {
-            String rootPath = folder.getCanonicalPath() + File.separator;
+            String rootPath = packageRoot.getCanonicalPath() + File.separator;
             if (!executable.getCanonicalPath().startsWith(rootPath)) {
-                error = "Toolchain entrypoint points outside the imported folder.";
+                error = "Toolchain entrypoint points outside the imported package.";
                 executable = null;
             }
         } catch (IOException ex) {
@@ -144,6 +145,11 @@ final class ToolchainManager {
         for (String abi : targetAbis) if (TARGET_ABI.equals(abi)) abiListed = true;
         boolean hostMatches = TARGET_ABI.equals(hostAbi);
         boolean executableCompatible = executable != null && isAndroidArm32Executable(executable);
+        if (exists && executableCompatible) {
+            // SAF and ZIP imports do not preserve executable permission bits.
+            //noinspection ResultOfMethodCallIgnored
+            executable.setExecutable(true, true);
+        }
         boolean ready = error == null && exists && hostMatches && abiListed && executableCompatible;
         String status;
         if (ready) status = "Ready — ARMv7 build runner detected.";
@@ -152,12 +158,23 @@ final class ToolchainManager {
         else if (!abiListed) status = "Toolchain manifest must list " + TARGET_ABI + " in targetAbis.";
         else if (!exists) status = "Build entrypoint not found: " + entrypoint;
         else status = "Entrypoint is not a recognized Android ARM32 executable or /system/bin/sh script.";
-        return new ToolchainInfo(id, folder, name, version, hostAbi, entrypoint, executable, ready, status);
+        return new ToolchainInfo(id, packageRoot, name, version, hostAbi, entrypoint, executable, ready, status);
+    }
+
+    private static File locatePackageRoot(File importedFolder) {
+        if (new File(importedFolder, "kix-toolchain.json").isFile()) return importedFolder;
+        File[] children = importedFolder.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory() && new File(child, "kix-toolchain.json").isFile()) return child;
+            }
+        }
+        return importedFolder;
     }
 
     private static boolean isAndroidArm32Executable(File file) {
         try (InputStream in = new FileInputStream(file)) {
-            byte[] header = new byte[20];
+            byte[] header = new byte[64];
             int offset = 0;
             while (offset < header.length) {
                 int n = in.read(header, offset, header.length - offset);
@@ -171,7 +188,6 @@ final class ToolchainManager {
                 int machine = ((header[18] & 0xff) | ((header[19] & 0xff) << 8));
                 return elfClass == 1 && data == 1 && machine == 40;
             }
-            // A shell entrypoint is permitted; its child tools must still be Android/ARMv7 binaries.
             String prefix = new String(header, 0, Math.max(0, offset), "UTF-8");
             return prefix.startsWith("#!/system/bin/sh") || prefix.startsWith("#!/system/bin/env sh");
         } catch (Exception ignored) {
