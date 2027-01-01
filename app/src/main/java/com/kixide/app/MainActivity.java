@@ -33,10 +33,13 @@ public class MainActivity extends Activity {
     private static final int REQUEST_KEYSTORE = 4104;
     private static final int REQUEST_FONT = 4105;
     private static final int REQUEST_EXPORT_APK = 4106;
+    private static final int REQUEST_NDK_FOLDER = 4107;
+    private static final int REQUEST_NDK_ZIP = 4108;
 
     private int BG, PANEL, PANEL_ALT, TEXT, MUTED, ACCENT, BLUE, RED;
     private ProjectManager projects;
     private ToolchainManager toolchains;
+    private NativeToolchainManager nativeToolchains;
     private SigningManager signing;
     private AppearanceManager appearance;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -69,6 +72,7 @@ public class MainActivity extends Activity {
         try {
             projects = new ProjectManager(this);
             toolchains = new ToolchainManager(this);
+            nativeToolchains = new NativeToolchainManager(this);
         } catch (IOException ex) {
             showFatal(ex.getMessage());
             return;
@@ -254,6 +258,32 @@ public class MainActivity extends Activity {
             toast("Active toolchain cleared");
         });
         panel.addView(clear);
+        panelEnd();
+
+
+        NativeToolchainManager.NativeToolchainInfo nativeInfo = nativeToolchains.getActiveToolchain();
+        panelStart();
+        addLabel("C / C++ — ON-DEVICE ARMv7 CLANG", ACCENT, 10, true);
+        if (nativeInfo == null) {
+            addText("No native compiler imported.", TEXT, 14, true);
+            addText("Import a Clang build that runs on Android ARMv7 and includes its Android sysroot.", MUTED, 11, false);
+        } else {
+            addText(nativeInfo.status, nativeInfo.ready ? ACCENT : RED, 11, true);
+            if (nativeInfo.root != null) addText(nativeInfo.root.getAbsolutePath(), MUTED, 10, false);
+        }
+        Button ndkFolder = makeButton("Import ARMv7 NDK folder", true);
+        ndkFolder.setOnClickListener(v -> chooseNativeToolchainFolder());
+        panel.addView(ndkFolder);
+        Button ndkZip = makeButton("Import ARMv7 NDK ZIP", false);
+        ndkZip.setOnClickListener(v -> chooseNativeToolchainZip());
+        panel.addView(ndkZip);
+        Button clearNative = makeButton("Forget native toolchain", false);
+        clearNative.setOnClickListener(v -> {
+            nativeToolchains.clear();
+            render();
+            toast("Native compiler selection cleared.");
+        });
+        panel.addView(clearNative);
         panelEnd();
 
         addSectionTitle("REQUIRED COMPONENTS");
@@ -576,6 +606,21 @@ public class MainActivity extends Activity {
         startActivityForResult(intent, REQUEST_TOOLCHAIN_ZIP);
     }
 
+
+    private void chooseNativeToolchainFolder() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_NDK_FOLDER);
+    }
+
+    private void chooseNativeToolchainZip() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_NDK_ZIP);
+    }
+
     private void chooseKeystore() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -637,6 +682,22 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> toast("ZIP import failed: " + ex.getMessage()));
                 }
             });
+
+        } else if (requestCode == REQUEST_NDK_FOLDER || requestCode == REQUEST_NDK_ZIP) {
+            toast("Importing native ARMv7 compiler...");
+            worker.execute(() -> {
+                try {
+                    NativeToolchainManager.NativeToolchainInfo result = requestCode == REQUEST_NDK_FOLDER
+                            ? nativeToolchains.importFolder(uri) : nativeToolchains.importZip(uri);
+                    runOnUiThread(() -> {
+                        selectedPage = 2;
+                        render();
+                        toast(result.status);
+                    });
+                } catch (Exception ex) {
+                    runOnUiThread(() -> toast("Native toolchain import failed: " + ex.getMessage()));
+                }
+            });
         } else if (requestCode == REQUEST_KEYSTORE) {
             worker.execute(() -> {
                 try {
@@ -684,14 +745,39 @@ public class MainActivity extends Activity {
                 + appearance.getEditorFont() + "|" + appearance.getFontSize();
     }
 
+
+    private void handleEditorBuild() {
+        File source = editorWorkspace == null ? null : editorWorkspace.getActiveFile();
+        if (source != null && isNativeSourceFile(source)) {
+            editorWorkspace.saveActiveFile();
+            toast("Compiling native source for armeabi-v7a...");
+            worker.execute(() -> {
+                NativeToolchainManager.BuildResult result =
+                        nativeToolchains.buildSharedLibrary(projects.getActiveProject(), source);
+                runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle(result.success ? "Native build succeeded" : "Native build failed")
+                        .setMessage(result.log)
+                        .setPositiveButton("Close", null)
+                        .show());
+            });
+            return;
+        }
+        selectedPage = 3;
+        render();
+    }
+
+    private static boolean isNativeSourceFile(File file) {
+        String name = file == null ? "" : file.getName().toLowerCase(java.util.Locale.US);
+        return name.endsWith(".c") || name.endsWith(".cpp") || name.endsWith(".cc") || name.endsWith(".cxx");
+    }
+
     private void renderCodeEditor() {
         String currentTheme = appearance.getTheme().id;
         if (editorWorkspace == null) {
             editorWorkspace = new CodeWorkspaceView(this, projects, appearance, appearance.getTheme(),
                     new CodeWorkspaceView.Listener() {
                         @Override public void onBuildRequested() {
-                            selectedPage = 3;
-                            render();
+                            handleEditorBuild();
                         }
                         @Override public void onExplorerRequested() {
                             selectedPage = 1;
