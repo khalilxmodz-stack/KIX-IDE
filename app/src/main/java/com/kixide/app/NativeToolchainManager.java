@@ -172,7 +172,7 @@ final class NativeToolchainManager {
             command.add("-shared");
             command.add("-O2");
             command.add("-Wl,-soname," + output.getName());
-            if (cpp) command.add("-stdlib=libc++");
+            if (cpp) { command.add("-stdlib=libc++"); command.add("-static-libstdc++"); }
             command.add("-o");
             command.add(output.getAbsolutePath());
             command.add(safeSource.getAbsolutePath());
@@ -204,7 +204,12 @@ final class NativeToolchainManager {
                     synchronized (log) { text = log.toString(); }
                     if (exit != 0) return new BuildResult(false, "Clang failed (exit " + exit + ").\n" + text);
                     if (!output.isFile() || output.length() == 0) return new BuildResult(false, "Compiler returned success but did not create a .so.\n" + text);
-                    return new BuildResult(true, "Built " + output.getAbsolutePath() + "\n" + text);
+                    if (!isAndroidArm32Executable(output)) {
+                        //noinspection ResultOfMethodCallIgnored
+                        output.delete();
+                        return new BuildResult(false, "Compiler output is not a 32-bit ARM ELF shared library.\n" + text);
+                    }
+                    return new BuildResult(true, "Built ARMv7 library: " + output.getAbsolutePath() + "\n" + text);
                 } catch (IllegalThreadStateException running) {
                     if (System.currentTimeMillis() > deadline) {
                         process.destroy();
