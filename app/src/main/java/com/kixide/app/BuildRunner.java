@@ -5,9 +5,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-import java.util.Enumeration;
 
 /** Executes the imported KIX build-runner contract and verifies the resulting APK. */
 final class BuildRunner {
@@ -49,7 +49,7 @@ final class BuildRunner {
         if (exitCode == 0) {
             File apk = findValidApk(output, 0);
             if (apk == null) {
-                throw new IOException("Build runner returned success but no valid APK containing AndroidManifest.xml was produced.");
+                throw new IOException("Build runner returned success but no valid ARMv7-compatible APK containing AndroidManifest.xml was produced.");
             }
             if (sink != null) sink.onLine("Verified APK: " + apk.getAbsolutePath());
         }
@@ -64,16 +64,26 @@ final class BuildRunner {
             if (child.isDirectory()) {
                 File nested = findValidApk(child, depth + 1);
                 if (nested != null) return nested;
-            } else if (child.isFile() && child.getName().toLowerCase().endsWith(".apk") && hasAndroidManifest(child)) {
+            } else if (child.isFile() && child.getName().toLowerCase().endsWith(".apk")
+                    && hasAndroidManifestAndTargetAbi(child)) {
                 return child;
             }
         }
         return null;
     }
 
-    private static boolean hasAndroidManifest(File apk) {
+    private static boolean hasAndroidManifestAndTargetAbi(File apk) {
         try (ZipFile zip = new ZipFile(apk)) {
-            return zip.getEntry("AndroidManifest.xml") != null;
+            if (zip.getEntry("AndroidManifest.xml") == null) return false;
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                String name = entries.nextElement().getName();
+                if (name.startsWith("lib/") && name.endsWith(".so")
+                        && !name.startsWith("lib/" + ToolchainManager.TARGET_ABI + "/")) {
+                    return false;
+                }
+            }
+            return true;
         } catch (IOException ignored) {
             return false;
         }
