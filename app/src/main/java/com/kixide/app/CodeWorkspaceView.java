@@ -1128,7 +1128,7 @@ final class CodeWorkspaceView extends FrameLayout {
             case "java": case "kt": case "kts": case "xml": case "json":
             case "gradle": case "properties": case "md": case "txt":
             case "js": case "ts": case "html": case "htm": case "css":
-            case "scss": case "c": case "cc": case "cpp": case "h": case "hpp":
+            case "scss": case "c": case "cc": case "cpp": case "cxx": case "h": case "hh": case "hpp": case "hxx":
             case "py": case "sh": case "bash": case "yml": case "yaml":
             case "sql": case "svg": case "pro": case "toml": case "ini":
             case "gitignore": case "cmake": case "makefile":
