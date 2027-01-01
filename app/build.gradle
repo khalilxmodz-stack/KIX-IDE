@@ -1,0 +1,44 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.kixide.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.kixide.app"
+        minSdk 23
+        targetSdk 28
+        versionCode 1
+        versionName "0.1.0"
+
+        // KIX IDE and its first-party native components target 32-bit ARM.
+        // This does not change the host ABI of imported compiler executables.
+        ndk {
+            abiFilters "armeabi-v7a"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_8
+        targetCompatibility JavaVersion.VERSION_8
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += ["/META-INF/AL2.0", "/META-INF/LGPL2.1"]
+        }
+    }
+}
