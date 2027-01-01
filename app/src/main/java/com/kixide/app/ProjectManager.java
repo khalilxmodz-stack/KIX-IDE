@@ -122,6 +122,68 @@ final class ProjectManager {
         }
     }
 
+    synchronized List<ProjectEntry> listChildren(File folder) throws IOException {
+        ensureProjectFile(folder);
+        if (!folder.isDirectory()) throw new IOException("Selected path is not a directory.");
+        List<ProjectEntry> result = new ArrayList<>();
+        File[] children = folder.listFiles();
+        if (children == null) return result;
+        List<File> sorted = new ArrayList<>();
+        Collections.addAll(sorted, children);
+        Collections.sort(sorted, new Comparator<File>() {
+            @Override public int compare(File a, File b) {
+                if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                return a.getName().compareToIgnoreCase(b.getName());
+            }
+        });
+        for (File child : sorted) {
+            if (".git".equals(child.getName()) || ".gradle".equals(child.getName())
+                    || ".idea".equals(child.getName()) || "node_modules".equals(child.getName())
+                    || "build".equals(child.getName()) || ".DS_Store".equals(child.getName())) continue;
+            ensureProjectFile(child);
+            String relative = activeProject.toURI().relativize(child.toURI()).getPath();
+            result.add(new ProjectEntry(child, relative, 0, child.isDirectory()));
+            if (result.size() >= 250) break;
+        }
+        return result;
+    }
+
+    synchronized File createFile(File parent, String name) throws IOException {
+        validateChildName(name);
+        ensureProjectFile(parent);
+        if (!parent.isDirectory()) throw new IOException("Destination folder does not exist.");
+        File file = new File(parent, name).getCanonicalFile();
+        ensureProjectFile(file);
+        if (file.exists()) throw new IOException("A file or folder with this name already exists.");
+        if (!file.createNewFile()) throw new IOException("Cannot create file: " + name);
+        return file;
+    }
+
+    synchronized File createFolder(File parent, String name) throws IOException {
+        validateChildName(name);
+        ensureProjectFile(parent);
+        if (!parent.isDirectory()) throw new IOException("Destination folder does not exist.");
+        File folder = new File(parent, name).getCanonicalFile();
+        ensureProjectFile(folder);
+        if (folder.exists()) throw new IOException("A file or folder with this name already exists.");
+        if (!folder.mkdir()) throw new IOException("Cannot create folder: " + name);
+        return folder;
+    }
+
+    private static void validateChildName(String name) throws IOException {
+        if (name == null || name.trim().length() == 0 || ".".equals(name) || "..".equals(name)
+                || name.indexOf('/') >= 0 || name.indexOf('\\\\') >= 0) {
+            throw new IOException("Enter a valid file or folder name without path separators.");
+        }
+        String trimmed = name.trim();
+        if (!trimmed.equals(name) || trimmed.length() > 120) {
+            throw new IOException("Name must be trimmed and no longer than 120 characters.");
+        }
+        for (int i = 0; i < name.length(); i++) {
+            if (Character.isISOControl(name.charAt(i))) throw new IOException("Names cannot contain control characters.");
+        }
+    }
+
     synchronized String readText(File file) throws IOException {
         ensureProjectFile(file);
         if (!file.isFile()) throw new IOException("This is not a file.");
