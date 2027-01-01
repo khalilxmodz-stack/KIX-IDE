@@ -1,6 +1,6 @@
 {
   "name": "KIX Offline Android Toolchain",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "hostAbi": "armeabi-v7a",
   "targetAbis": [
     "armeabi-v7a"
@@ -9,7 +9,7 @@
   "androidJar": "platforms/android-35/android.jar",
   "ecjDexJar": "compiler/ecj.dex.jar",
   "d8DexJar": "compiler/d8.dex.jar",
+  "apksigDexJar": "compiler/apksig.dex.jar",
   "aapt2": "bin/aapt2",
-  "zipalign": "bin/zipalign",
-  "apksigner": "bin/apksigner"
+  "zipalign": "bin/zipalign"
 }
