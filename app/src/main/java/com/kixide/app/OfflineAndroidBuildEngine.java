@@ -142,7 +142,7 @@ final class OfflineAndroidBuildEngine {
             runCommand(new String[] {
                     toolchain.zipalign.getAbsolutePath(), "-f", "-p", "4",
                     unsignedApk.getAbsolutePath(), alignedApk.getAbsolutePath()
-            }, project, tmp, "zipalign");
+            }, project, tmp, "zipalign", toolchain);
 
             mkdir(outputDirectory);
             File finalApk = new File(outputDirectory, project.getName() + "-" + variant + ".apk");
@@ -173,7 +173,7 @@ final class OfflineAndroidBuildEngine {
         args.add(compiledResources.getAbsolutePath());
         if (resRoot.isDirectory() && hasFiles(resRoot)) {
             log("Compiling Android resources with AAPT2...");
-            runCommand(args.toArray(new String[0]), resRoot, work, "aapt2 compile");
+            runCommand(args.toArray(new String[0]), resRoot, work, "aapt2 compile", toolchain);
         } else {
             log("No res/ directory content found; skipping AAPT2 resource compile.");
         }
@@ -199,7 +199,7 @@ final class OfflineAndroidBuildEngine {
             link.add(compiledResources.getAbsolutePath());
         }
         log("Linking Android manifest and resources...");
-        runCommand(link.toArray(new String[0]), effectiveManifest.getParentFile(), work, "aapt2 link");
+        runCommand(link.toArray(new String[0]), effectiveManifest.getParentFile(), work, "aapt2 link", toolchain);
         if (!resourceApk.isFile() || resourceApk.length() == 0) {
             throw new IOException("AAPT2 did not create resources.ap_.");
         }
@@ -350,12 +350,34 @@ final class OfflineAndroidBuildEngine {
         zip.closeEntry();
     }
 
-    private void runCommand(String[] command, File directory, File temporary, String label)
-            throws Exception {
+    private void runCommand(String[] command, File directory, File temporary, String label,
+                            ToolchainManager.ToolchainInfo toolchain) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.directory(directory);
         builder.redirectErrorStream(true);
-        builder.environment().put("TMPDIR", temporary.getAbsolutePath());
+        java.util.Map<String, String> environment = builder.environment();
+        environment.put("TMPDIR", temporary.getAbsolutePath());
+        if (toolchain != null) {
+            File binDirectory = toolchain.aapt2.getParentFile();
+            File libraryDirectory = new File(toolchain.root, "lib");
+            String oldPath = environment.get("PATH");
+            environment.put("PATH", binDirectory.getAbsolutePath()
+                    + (oldPath == null ? "" : File.pathSeparator + oldPath));
+            String oldLibraryPath = environment.get("LD_LIBRARY_PATH");
+            StringBuilder libraryPath = new StringBuilder();
+            if (libraryDirectory.isDirectory()) libraryPath.append(libraryDirectory.getAbsolutePath());
+            if (binDirectory.isDirectory()) {
+                if (libraryPath.length() > 0) libraryPath.append(File.pathSeparator);
+                libraryPath.append(binDirectory.getAbsolutePath());
+            }
+            if (oldLibraryPath != null && oldLibraryPath.length() > 0) {
+                if (libraryPath.length() > 0) libraryPath.append(File.pathSeparator);
+                libraryPath.append(oldLibraryPath);
+            }
+            if (libraryPath.length() > 0) environment.put("LD_LIBRARY_PATH", libraryPath.toString());
+            environment.put("KIX_TOOLCHAIN_ROOT", toolchain.root.getAbsolutePath());
+            environment.put("ANDROID_SDK_ROOT", toolchain.root.getAbsolutePath());
+        }
         Process process;
         try {
             process = builder.start();
